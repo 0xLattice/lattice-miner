@@ -118,7 +118,7 @@ def main():
 
         token_file, config = tmp / 'miner.token', tmp / 'miner.json'
         token_file.write_text(tokens['scoped'])
-        settings = {'worker': 'cpu', 'workers': 4, 'batchSize': 100_000_000,
+        settings = {'worker': 'cpu', 'workers': min(4, args.cpu_workers), 'batchSize': 100_000_000,
                     'recipients': {'Nexus': addresses['Nexus']}}
         config.write_text(json.dumps(settings))
         log = open(log_path, 'w')

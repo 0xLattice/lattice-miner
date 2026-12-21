@@ -37,7 +37,8 @@ jobs:
           docker cp "$id:/usr/local/bin/lattice" node-bin/
           sudo apt-get update
           sudo apt-get install -y libatomic1 libcurl4 libjavascriptcoregtk-4.1-0 libsqlite3-0 libxml2
-      - run: python3 coordinator/tools/node-integration.py --node-bin node-bin --cpu-workers 4 --hard-bits 28
+      # Two of the runner's four cores: the node needs the others.
+      - run: python3 coordinator/tools/node-integration.py --node-bin node-bin --cpu-workers 2 --hard-bits 28
 
   # Default build (Metal + CPU) and the golden-reference tests. Metal needs macOS;
   # the SHA-256 vector + meets_target tests are the oracle the GPU kernels mirror.
