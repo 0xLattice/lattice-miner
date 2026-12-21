@@ -119,7 +119,8 @@ pub struct Session {
     /// being submitted.
     queue: VecDeque<StreamHit>,
     /// The last work the node answered `unknownWork` for (it forgets work
-    /// once a hit clears its root): its other hits are not sent.
+    /// once a hit clears its root): its other hits are not sent, until the
+    /// node issues it again.
     forgotten: Option<String>,
     submitting: Pending<Result<Submission, Error>>,
     resubmit_at: Option<Instant>,
@@ -375,6 +376,10 @@ impl Session {
                     match &fetched {
                         Ok(Some(work)) => {
                             self.fetched = Some(work.stale_token.clone());
+                            // The node issued it again: it knows it.
+                            if self.forgotten.as_ref() == Some(&work.work_id) {
+                                self.forgotten = None;
+                            }
                             // Fetched again only if the node pushed another since.
                             self.due = self.pushed.as_ref().is_some_and(|p| *p != work.stale_token);
                             // The same work goes on where it is, unless it
