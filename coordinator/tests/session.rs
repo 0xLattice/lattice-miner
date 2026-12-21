@@ -710,6 +710,33 @@ async fn a_duplicate_changes_nothing_and_a_refusal_fetches_at_once() {
 }
 
 #[tokio::test]
+async fn work_the_node_has_forgotten_sends_no_more_hits() {
+    let node = Node::new(vec![work("w1", "d1"), work("w2", "d2")]);
+    let workers = Arc::new(Workers::default());
+    let (mut session, _pushes) = session(&node, &workers, 1);
+    node.gate.add_permits(2);
+    next(&mut session).await;
+    assert_eq!(fetched(next(&mut session).await), "w1");
+    node.answers.lock().unwrap().push_back("unknownWork");
+    node.hold_submits.store(true, Ordering::SeqCst);
+    let found: Vec<u64> = (0..3).map(|i| nonce("w1", HARD, EASY, i)).collect();
+    hits(
+        &workers,
+        0,
+        &[("w1", found[0]), ("w1", found[1]), ("w1", found[2])],
+    );
+    let _ = tokio::time::timeout(Duration::from_millis(100), session.next()).await;
+    node.hold_submits.store(false, Ordering::SeqCst);
+    assert_eq!(submitted(next(&mut session).await).2, "unknownWork");
+    // A hit found after the answer is not sent either.
+    hits(&workers, 0, &[("w1", nonce("w1", HARD, EASY, 3))]);
+    assert!(matches!(next(&mut session).await, Event::FetchDue));
+    assert_eq!(fetched(next(&mut session).await), "w2");
+    quiet(&mut session).await;
+    assert_eq!(node.submits(), vec![("w1".to_string(), found[0])]);
+}
+
+#[tokio::test]
 async fn the_same_work_fetched_again_after_it_ended_is_searched_again() {
     let node = Node::new(vec![work("w1", "d1"), work("w1", "d1")]);
     let workers = Arc::new(Workers::default());
