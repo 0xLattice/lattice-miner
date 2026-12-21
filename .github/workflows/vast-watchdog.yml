@@ -15,6 +15,10 @@ on:
       desired:
         description: 'Override desired instance count for this run'
         required: false
+      dry_run:
+        description: 'Only say what would be destroyed and rented'
+        type: boolean
+        default: false
 
 concurrency:
   group: fleet-watchdog       # never overlap two reconcile runs
@@ -38,10 +42,13 @@ jobs:
         env:
           VAST_API_KEY: ${{ secrets.VAST_API_KEY }}
           FLEET_HEARTBEAT_URL: ${{ secrets.FLEET_HEARTBEAT_URL }}
+          FLEET_DRY_RUN: ${{ github.event.inputs.dry_run }}
           FLEET_LABEL: ${{ vars.FLEET_LABEL || 'nexus-miner' }}
           FLEET_DESIRED: ${{ github.event.inputs.desired || vars.FLEET_DESIRED || '1' }}
           FLEET_IMAGE: ${{ vars.FLEET_IMAGE || 'ghcr.io/0xlattice/lattice-miner-gpu:main' }}
-          FLEET_MAX_DPH: ${{ vars.FLEET_MAX_DPH || '0.10' }}
+          FLEET_RECIPIENTS: ${{ vars.FLEET_RECIPIENTS }}
+          FLEET_HOSTED_CHAINS: ${{ vars.FLEET_HOSTED_CHAINS }}
+          FLEET_MAX_DPH: ${{ vars.FLEET_MAX_DPH }}
           FLEET_QUERY: ${{ vars.FLEET_QUERY }}
           FLEET_DISK: ${{ vars.FLEET_DISK || '32' }}
         run: |

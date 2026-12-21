@@ -19,6 +19,27 @@ jobs:
       - run: cargo clippy --locked -p lattice-miner -p lattice-miner-core --all-targets -- -D warnings
       - run: cargo test --locked -p lattice-miner -p lattice-miner-core
 
+  # The miner against the node the GPU image ships (the Dockerfile's pin): real
+  # blocks on Nexus and on children, through the released node binaries.
+  node-integration:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p lattice-miner -p lattice-miner-gpu
+      - name: Take the node from the image the Dockerfile pins
+        run: |
+          image=$(sed -nE 's/^FROM (.*lattice-node.*) AS node$/\1/p' Dockerfile)
+          id=$(docker create "$image")
+          mkdir node-bin
+          docker cp "$id:/usr/local/bin/lattice-node" node-bin/
+          docker cp "$id:/usr/local/bin/lattice" node-bin/
+          sudo apt-get update
+          sudo apt-get install -y libatomic1 libcurl4 libjavascriptcoregtk-4.1-0 libsqlite3-0 libxml2
+      # Two of the runner's four cores: the node needs the others.
+      - run: python3 coordinator/tools/node-integration.py --node-bin node-bin --cpu-workers 2 --hard-bits 28
+
   # Default build (Metal + CPU) and the golden-reference tests. Metal needs macOS;
   # the SHA-256 vector + meets_target tests are the oracle the GPU kernels mirror.
   macos:

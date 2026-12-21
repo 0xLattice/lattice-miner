@@ -118,6 +118,10 @@ pub struct Session {
     /// Every hit not yet answered, in the order found; the first is the one
     /// being submitted.
     queue: VecDeque<StreamHit>,
+    /// The last work the node answered `unknownWork` for (it forgets work
+    /// once a hit clears its root): its other hits are not sent, until the
+    /// node issues it again.
+    forgotten: Option<String>,
     submitting: Pending<Result<Submission, Error>>,
     resubmit_at: Option<Instant>,
     /// Per worker, the nonce after its last hit on the current work: where a
@@ -155,6 +159,7 @@ impl Session {
             due: true,
             fetching: None,
             queue: VecDeque::new(),
+            forgotten: None,
             submitting: None,
             resubmit_at: None,
             resume: BTreeMap::new(),
@@ -263,6 +268,9 @@ impl Session {
     /// all: the Stratum share-target rule, so another hit is a solution the
     /// node has not been sent yet.
     fn found(&mut self, hit: StreamHit) {
+        if self.forgotten.as_ref() == Some(&hit.work_id) {
+            return;
+        }
         if let Some((work, target)) = self
             .current
             .clone()
@@ -310,6 +318,10 @@ impl Session {
         if result.is_err() {
             self.resubmit_at = Some(Instant::now() + self.options.retry_wait);
             self.queue.push_back(hit.clone());
+        }
+        if matches!(&result, Ok(s) if !s.accepted && s.disposition == "unknownWork") {
+            self.queue.retain(|queued| queued.work_id != hit.work_id);
+            self.forgotten = Some(hit.work_id.clone());
         }
         self.submitted(&hit, &result);
         self.submit_next();
@@ -364,6 +376,10 @@ impl Session {
                     match &fetched {
                         Ok(Some(work)) => {
                             self.fetched = Some(work.stale_token.clone());
+                            // The node issued it again: it knows it.
+                            if self.forgotten.as_ref() == Some(&work.work_id) {
+                                self.forgotten = None;
+                            }
                             // Fetched again only if the node pushed another since.
                             self.due = self.pushed.as_ref().is_some_and(|p| *p != work.stale_token);
                             // The same work goes on where it is, unless it
