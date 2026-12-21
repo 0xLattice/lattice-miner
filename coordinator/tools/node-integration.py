@@ -92,13 +92,17 @@ def main():
                                            capture_output=True, text=True).stdout.strip()
     tmp = pathlib.Path(tempfile.mkdtemp(prefix='lattice-miner-integration-'))
     root, node, miner = tmp / 'node', Node(args.node_bin, tmp / 'node'), None
+    up = None
     log_path = tmp / 'miner.log'
     try:
         node.ctl('init')
         (root / 'lattice.json').write_text(json.dumps({
             'listen': PORTS['listen'], 'rpc': PORTS['rpc'], 'webSocket': 0, 'peers': [],
             'operatorListen': f"127.0.0.1:{PORTS['operator']}", 'operatorTokens': 'operator-tokens.json'}))
-        node.ctl('up')
+        # `lattice up` is the node: it runs until `lattice down`.
+        node_log = open(tmp / 'node.log', 'w')
+        up = subprocess.Popen([str(args.node_bin / 'lattice'), 'up', '--root', str(root)],
+                              stdout=node_log, stderr=subprocess.STDOUT)
         wait('the node', lambda: node.height('Nexus') >= 0, 60)
         tokens = {}
         for name, routes in [('scoped', SCOPED), ('events', SCOPED + ['GET /mining/events'])]:
@@ -220,6 +224,12 @@ def main():
             node.ctl('down')
         except Exception:
             pass
+        if up:
+            try:
+                up.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                up.kill()
+            report['nodeLogTail'] = (tmp / 'node.log').read_text().splitlines()[-15:]
         if log_path.exists():
             report['minerLogTail'] = log_path.read_text().splitlines()[-15:]
         args.output.parent.mkdir(parents=True, exist_ok=True)

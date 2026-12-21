@@ -1,6 +1,6 @@
 #!/bin/sh
 # Self-starting merged miner: ONE lattice-node process hosts Nexus plus the
-# configured child levels under `lattice up --foreground`, and once Nexus is
+# configured child levels under `lattice up`, and once Nexus is
 # synced `lattice-miner run` mines through it with the CUDA worker. The node
 # only serves templates and accepts work; the miner is a client of it with
 # its own settings ($DATA_DIR/miner.json, written from the environment at
@@ -19,7 +19,7 @@
 #                  e.g. "Nexus=bafy...,Nexus/testnet=bafy..."; a hosted chain
 #                  with no entry burns its reward and fees
 #   NEXUS_PEERS    space-separated publicKey@host:port overlay peers
-#                  (default: the mainnet backbones + the testnet follower)
+#                  (default: the mainnet backbones)
 #   HOSTED_CHAINS  space-separated Nexus-rooted child paths to host and
 #                  merge-mine, parent first (default Nexus/testnet); set empty
 #                  to mine Nexus only
@@ -31,7 +31,7 @@ set -eu
 ROOT="${DATA_DIR:-/data}"
 RECIPIENTS="${RECIPIENTS:?set RECIPIENTS=<chain path>=<address>[,...] (e.g. Nexus=bafy...); without it every reward burns}"
 HOSTED_CHAINS="${HOSTED_CHAINS-Nexus/testnet}"
-NEXUS_PEERS="${NEXUS_PEERS:-139b8f3639e7c515417c63bd3a652a5c6fd4a1a2d0baed8e33ea63047995fe64@lattice-mainnet-iad.fly.dev:4001 35edf67bfe3d612aeb1f0e25da9d3f0ced44dbf79d34f00c548cf9005be6eb7d@lattice-mainnet-ams.fly.dev:4001 9cace839489acb30385a9f20025cb9d6365283c81dce14cadab26507065acd4e@lattice-mainnet-sjc.fly.dev:4001 57f80deb3b00da1b14b630638a4d0307be98126ec1d550476e4889087bb22d0f@lattice-mainnet-testnet.fly.dev:4001}"
+NEXUS_PEERS="${NEXUS_PEERS:-139b8f3639e7c515417c63bd3a652a5c6fd4a1a2d0baed8e33ea63047995fe64@lattice-mainnet-iad.fly.dev:4001 35edf67bfe3d612aeb1f0e25da9d3f0ced44dbf79d34f00c548cf9005be6eb7d@lattice-mainnet-ams.fly.dev:4001 9cace839489acb30385a9f20025cb9d6365283c81dce14cadab26507065acd4e@lattice-mainnet-sjc.fly.dev:4001}"
 WORKERS="${WORKERS:-1}"
 BATCH_SIZE="${BATCH_SIZE:-2000000000}"
 NEXUS_RPC="http://127.0.0.1:8080"
@@ -88,7 +88,7 @@ export LATTICE_MINER_BACKEND="${MINER_BACKEND:-cuda}"
 # long as both: when either exits the other is stopped and the container ends
 # with that status, so the host's restart policy (Docker, vast.ai) applies
 # instead of a miner that died while the node kept the container up.
-lattice up --root "$ROOT" --foreground &
+lattice up --root "$ROOT" &
 node_pid=$!
 miner_pid=""
 stopping=""

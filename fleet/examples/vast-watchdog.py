@@ -13,7 +13,7 @@ number of healthy instances carrying a label:
 
   * counts running/loading instances (loading = still booting, don't double-rent),
   * destroys clearly-dead ones (offline/exited) so they stop billing,
-  * rents the cheapest matching replacement up to the desired count,
+  * rents the offer with the most hashes per dollar, up to the desired count,
   * pings a dead-man's-switch so the operator is alerted if the WATCHDOG itself stops.
 
 Stateless + idempotent: safe to run every N minutes. It only ever acts on instances
@@ -28,15 +28,18 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
   FLEET_DESIRED        how many healthy instances to hold  (default 1)
   FLEET_IMAGE          miner image                         (default ghcr.io/0xlattice/lattice-miner-gpu:main)
   FLEET_ONSTART        onstart command                     (default /usr/local/bin/gpu-entrypoint)
+  FLEET_RECIPIENTS     REQUIRED to rent: the image's RECIPIENTS, <chain path>=<address>[,...]
+  FLEET_HOSTED_CHAINS  the image's HOSTED_CHAINS, space-separated (default empty: Nexus only)
   FLEET_DISK           disk GB                             (default 32)
-  FLEET_QUERY          vastai offer search query           (default: cheapest reliable single
-                                                            CUDA>=12.6 GPU of ANY model)
-  FLEET_MAX_DPH        do not rent above this $/hr          (default 0.10)
+  FLEET_QUERY          vastai offer search query           (default: any reliable single
+                                                            CUDA>=12.6 GPU)
+  FLEET_MAX_DPH        do not rent above this $/hr          (default: no limit)
   FLEET_HEARTBEAT_URL  dead-man's-switch ping (e.g. healthchecks.io)  (default none)
   VASTAI_BIN           vastai CLI path                     (default vastai)
 """
 import json
 import os
+import shlex
 import subprocess
 import sys
 import urllib.request
@@ -47,10 +50,12 @@ DESIRED = int(os.environ.get("FLEET_DESIRED", "1"))
 IMAGE = os.environ.get("FLEET_IMAGE", "ghcr.io/0xlattice/lattice-miner-gpu:main")
 ONSTART = os.environ.get("FLEET_ONSTART", "/usr/local/bin/gpu-entrypoint")
 DISK = os.environ.get("FLEET_DISK", "32")
-# GPU-model-AGNOSTIC by design: the miner runs on any CUDA GPU, so rent the cheapest
-# suitable card of ANY model. cuda_vers>=12.6 = the host driver can run the image's
+RECIPIENTS = os.environ.get("FLEET_RECIPIENTS", "").strip()
+HOSTED_CHAINS = os.environ.get("FLEET_HOSTED_CHAINS", "").strip()
+# GPU-model-AGNOSTIC by design: the miner runs on any CUDA GPU, so any model
+# qualifies. cuda_vers>=12.6 = the host driver can run the image's
 # CUDA 12.6 kernels; a modest inet floor avoids a box that takes forever to pull the
-# image. rent_replacement() sorts by price and picks the cheapest. Narrow it (e.g. a
+# image. rent_replacement() picks the most hashes per dollar. Narrow it (e.g. a
 # specific gpu_name, more VRAM) via the FLEET_QUERY env var if you ever want to.
 _DEFAULT_QUERY = (
     "rentable=true verified=true num_gpus=1 cuda_vers>=12.6 "
@@ -61,7 +66,7 @@ _DEFAULT_QUERY = (
 # would return "" (the key exists) — silently dropping every safety constraint and
 # letting the watchdog rent unverified / low-CUDA boxes. Treat empty as unset.
 QUERY = os.environ.get("FLEET_QUERY") or _DEFAULT_QUERY
-MAX_DPH = float(os.environ.get("FLEET_MAX_DPH", "0.10"))
+MAX_DPH = float(os.environ.get("FLEET_MAX_DPH") or "inf")
 HEARTBEAT_URL = os.environ.get("FLEET_HEARTBEAT_URL", "").strip()
 
 RUNNING = {"running"}
@@ -104,29 +109,45 @@ def status_of(inst):
     return (inst.get("actual_status") or inst.get("cur_state") or "unknown").lower()
 
 
+def hash_rate(offer):
+    """Estimated SHA-256 GH/s. Offers list only float speed (total_flops, in TFLOPS),
+    and integer speed per flop depends on the architecture (compute_cap), so ranking
+    by flops picks the wrong card. Ratios from hashcat mode 1400: GTX 1080 Ti 4.3 GH/s,
+    RTX 2080 5.5, RTX 3080 7.2, RTX 4090 22."""
+    cap = offer.get("compute_cap") or 0
+    per_tflop = 0.38 if cap < 700 else 0.5 if cap < 800 else 0.25
+    return (offer.get("total_flops") or 0) * per_tflop
+
+
 def rent_replacement(exclude=()):
-    """Rent the cheapest matching offer not in `exclude`. Returns the offer id on
+    """Rent the matching offer with the most hashes per dollar, not in `exclude`. Returns the offer id on
     success, else None. `exclude` lets a multi-rent cycle skip offers it already took,
-    so renting need>1 doesn't retarget the same single cheapest offer every time."""
-    out, ok = vast(["search", "offers", QUERY, "-o", "dph+", "--raw"])
+    so renting need>1 doesn't retarget the same single best offer every time."""
+    if not RECIPIENTS:
+        # The entrypoint exits without it, leaving a billed box that never mines.
+        print("  ! FLEET_RECIPIENTS is not set: not renting")
+        return None
+    out, ok = vast(["search", "offers", QUERY, "-o", "dph+", "--limit", "1000", "--raw"])
     if not ok:
         return None
     try:
         offers = [o for o in json.loads(out)
                   if o.get("id") is not None
-                  and o.get("dph_total", 1e9) <= MAX_DPH
+                  and 0 < (o.get("dph_total") or 0) <= MAX_DPH
                   and o["id"] not in exclude]
     except json.JSONDecodeError:
         print("  ! could not parse offers JSON")
         return None
     if not offers:
-        print(f"  no offer matching query under ${MAX_DPH:.4f}/hr")
+        print(f"  no offer matching query (price limit ${MAX_DPH}/hr)")
         return None
-    o = offers[0]
-    print(f"  renting offer {o['id']} ({o.get('gpu_name')}) @ ${o['dph_total']:.4f}/hr {o.get('geolocation','')}")
+    o = max(offers, key=lambda o: hash_rate(o) / o["dph_total"])
+    print(f"  renting offer {o['id']} ({o.get('gpu_name')}, est. {hash_rate(o):.1f} GH/s) @ ${o['dph_total']:.4f}/hr {o.get('geolocation','')}")
     out, ok = vast([
         "create", "instance", str(o["id"]),
         "--image", IMAGE, "--disk", DISK,
+        "--env", f"-e {shlex.quote('RECIPIENTS=' + RECIPIENTS)} "
+                 f"-e {shlex.quote('HOSTED_CHAINS=' + HOSTED_CHAINS)}",
         "--onstart-cmd", ONSTART, "--label", LABEL, "--raw",
     ])
     success = ok and '"success":true' in out.replace(" ", "")

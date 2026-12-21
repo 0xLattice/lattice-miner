@@ -16,7 +16,7 @@ COPY . .
 RUN cargo build --release --locked -p lattice-miner -p lattice-miner-gpu --features lattice-miner-gpu/cuda
 
 # ── The Lattice node (already built, static-swift-stdlib) ─────────────────────
-FROM ghcr.io/0xlattice/lattice-node:4.0.0@sha256:dad33fefeb953d24de712e608e76f62464696a445e009dcd0f1916d2fbe8adc8 AS node
+FROM ghcr.io/0xlattice/lattice-node:7.0.1@sha256:699cf660e56d474db82a89ad2849dc673df5c02e047759e088107478cd9393ff AS node
 
 # ── Stage 2: the self-contained GPU miner ─────────────────────────────────────
 # RUNTIME base (not devel): the only CUDA piece needed at run time is libnvrtc (cudarc
