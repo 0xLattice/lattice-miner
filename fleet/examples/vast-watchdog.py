@@ -35,6 +35,7 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
                                                             CUDA>=12.6 GPU)
   FLEET_MAX_DPH        do not rent above this $/hr          (default: no limit)
   FLEET_HEARTBEAT_URL  dead-man's-switch ping (e.g. healthchecks.io)  (default none)
+  FLEET_DRY_RUN        1: say what would be destroyed and rented, change nothing
   VASTAI_BIN           vastai CLI path                     (default vastai)
 """
 import json
@@ -67,6 +68,7 @@ _DEFAULT_QUERY = (
 # letting the watchdog rent unverified / low-CUDA boxes. Treat empty as unset.
 QUERY = os.environ.get("FLEET_QUERY") or _DEFAULT_QUERY
 MAX_DPH = float(os.environ.get("FLEET_MAX_DPH") or "inf")
+DRY_RUN = os.environ.get("FLEET_DRY_RUN", "") in ("1", "true")
 HEARTBEAT_URL = os.environ.get("FLEET_HEARTBEAT_URL", "").strip()
 
 RUNNING = {"running"}
@@ -143,6 +145,9 @@ def rent_replacement(exclude=()):
         return None
     o = max(offers, key=lambda o: hash_rate(o) / o["dph_total"])
     print(f"  renting offer {o['id']} ({o.get('gpu_name')}, est. {hash_rate(o):.1f} GH/s) @ ${o['dph_total']:.4f}/hr {o.get('geolocation','')}")
+    if DRY_RUN:
+        print("  -> dry run: not rented")
+        return o["id"]
     out, ok = vast([
         "create", "instance", str(o["id"]),
         "--image", IMAGE, "--disk", DISK,
@@ -179,10 +184,22 @@ def main():
     # and everything that counts toward capacity (so a slow ~7min image pull, reported
     # as a booting/unknown status, doesn't trigger a duplicate rent next cycle).
     kept = [i for i in inst if status_of(i) not in TERMINAL]
+    if DRY_RUN:
+        out, ok = vast(["show", "instances", "--raw"])
+        if ok:
+            others = [i for i in json.loads(out) if i.get("label") != LABEL]
+            print(f"instances without the label, never touched: {len(others)}")
     print(f"label={LABEL}: running={len(running)} kept(incl. booting)={len(kept)} "
           f"dead={len(dead)} desired={DESIRED}")
 
+    if DRY_RUN:
+        for i in inst:
+            print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr")
+
     for i in dead:
+        if DRY_RUN:
+            print(f"  dry run: would destroy {i['id']} (status={status_of(i)})")
+            continue
         print(f"  destroying dead instance {i['id']} (status={status_of(i)})")
         vast(["destroy", "instance", str(i["id"])])
 
@@ -205,6 +222,8 @@ def main():
     # If we needed boxes and rented NONE (no affordable offer / vast rejecting creates),
     # skip the ping so a fleet stuck below desired surfaces as a missed heartbeat rather
     # than silently looking healthy.
+    if DRY_RUN:
+        return 0
     if need == 0 or rented > 0:
         ping_heartbeat()
     else:
