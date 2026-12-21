@@ -35,7 +35,8 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
                                                             CUDA>=12.6 GPU)
   FLEET_MAX_DPH        do not rent above this $/hr          (default: no limit)
   FLEET_HEARTBEAT_URL  dead-man's-switch ping (e.g. healthchecks.io)  (default none)
-  FLEET_DRY_RUN        1: say what would be destroyed and rented, change nothing
+  FLEET_DRY_RUN        1: say what would be destroyed and rented, with each
+                       instance's last log lines; change nothing
   VASTAI_BIN           vastai CLI path                     (default vastai)
 """
 import json
@@ -195,6 +196,9 @@ def main():
     if DRY_RUN:
         for i in inst:
             print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr")
+            out, ok = vast(["logs", str(i["id"]), "--tail", "25"])
+            for line in out.splitlines() if ok else []:
+                print(f"    | {line}")
 
     for i in dead:
         if DRY_RUN:
