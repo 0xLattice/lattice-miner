@@ -53,6 +53,7 @@ jobs:
           FLEET_RECIPIENTS: ${{ vars.FLEET_RECIPIENTS }}
           FLEET_HOSTED_CHAINS: ${{ vars.FLEET_HOSTED_CHAINS }}
           FLEET_MAX_DPH: ${{ vars.FLEET_MAX_DPH }}
+          FLEET_MIN_VALUE: ${{ vars.FLEET_MIN_VALUE }}
           FLEET_QUERY: ${{ vars.FLEET_QUERY }}
           FLEET_DISK: ${{ vars.FLEET_DISK || '32' }}
         run: |

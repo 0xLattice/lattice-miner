@@ -34,6 +34,9 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
   FLEET_QUERY          vastai offer search query           (default: any reliable single
                                                             CUDA>=12.6 GPU)
   FLEET_MAX_DPH        do not rent above this $/hr          (default: no limit)
+  FLEET_MIN_VALUE      do not rent below this many estimated GH/s per $/hr, so
+                       a fleet grows only on offers as good as those it has
+                       (default: no floor)
   FLEET_HEARTBEAT_URL  dead-man's-switch ping (e.g. healthchecks.io)  (default none)
   FLEET_DRY_RUN        1: say what would be destroyed and rented, with each
                        instance's bring-up and last log lines; change nothing
@@ -73,6 +76,7 @@ _DEFAULT_QUERY = (
 # letting the watchdog rent unverified / low-CUDA boxes. Treat empty as unset.
 QUERY = os.environ.get("FLEET_QUERY") or _DEFAULT_QUERY
 MAX_DPH = float(os.environ.get("FLEET_MAX_DPH") or "inf")
+MIN_VALUE = float(os.environ.get("FLEET_MIN_VALUE") or "0")
 DRY_RUN = os.environ.get("FLEET_DRY_RUN", "") in ("1", "true")
 HEARTBEAT_URL = os.environ.get("FLEET_HEARTBEAT_URL", "").strip()
 
@@ -143,15 +147,17 @@ def rent_replacement(exclude=()):
         offers = [o for o in json.loads(out)
                   if o.get("id") is not None
                   and 0 < (o.get("dph_total") or 0) <= MAX_DPH
+                  and hash_rate(o) / o["dph_total"] >= MIN_VALUE
                   and o["id"] not in exclude]
     except json.JSONDecodeError:
         print("  ! could not parse offers JSON")
         return None
     if not offers:
-        print(f"  no offer matching query (price limit ${MAX_DPH}/hr)")
+        print(f"  no offer matching query (price limit ${MAX_DPH}/hr, "
+              f"at least {MIN_VALUE:g} est. GH/s per $/hr)")
         return None
     o = max(offers, key=lambda o: hash_rate(o) / o["dph_total"])
-    print(f"  renting offer {o['id']} ({o.get('gpu_name')}, est. {hash_rate(o):.1f} GH/s) @ ${o['dph_total']:.4f}/hr {o.get('geolocation','')}")
+    print(f"  renting offer {o['id']} ({o.get('gpu_name')}, est. {hash_rate(o):.1f} GH/s, {hash_rate(o) / o['dph_total']:.0f} per $/hr) @ ${o['dph_total']:.4f}/hr {o.get('geolocation','')}")
     if DRY_RUN:
         print("  -> dry run: not rented")
         return o["id"]
