@@ -45,8 +45,10 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
                        (default none; ids without FLEET_LABEL are never touched)
   VASTAI_BIN           vastai CLI path                     (default vastai)
 """
+import datetime
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -90,6 +92,10 @@ RUNNING = {"running"}
 # A genuinely-missing box surfaces as a heartbeat gap, not as churn. Extend TERMINAL only
 # with statuses confirmed terminal against `vastai show instances --raw`.
 TERMINAL = {"exited", "offline", "inactive", "error"}
+# Vast reports a box `offline` when it loses touch with the host, which also
+# happens to a box that is mining (its logs still arrive, its GPU figures go
+# stale). Such a box is dead only once its log has been silent this long.
+SILENT = 15 * 60
 
 
 def vast(args, answer=None):
@@ -104,6 +110,29 @@ def vast(args, answer=None):
     if r.returncode != 0:
         print(f"  ! vastai {' '.join(args[:2])} exit={r.returncode}: {r.stderr.strip()[:200]}")
     return r.stdout, r.returncode == 0
+
+
+def still_logging(inst):
+    """Whether the box wrote a timestamped log line in the last SILENT seconds."""
+    out, ok = vast(["logs", str(inst["id"]), "--tail", "200"])
+    if not ok:
+        return False
+    stamps = re.findall(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)", out, re.M)
+    if not stamps:
+        return False
+    last = datetime.datetime.strptime(stamps[-1], "%Y-%m-%dT%H:%M:%SZ")
+    last = last.replace(tzinfo=datetime.timezone.utc)
+    return (datetime.datetime.now(datetime.timezone.utc) - last).total_seconds() < SILENT
+
+
+def is_dead(inst):
+    status = status_of(inst)
+    if status not in TERMINAL:
+        return False
+    if status == "offline" and still_logging(inst):
+        print(f"  instance {inst['id']} reports offline but is still logging: kept")
+        return False
+    return True
 
 
 def fleet_instances():
@@ -197,11 +226,11 @@ def main():
         return 1
     replaced = [i for i in inst if str(i["id"]) in REPLACE]
     running = [i for i in inst if status_of(i) in RUNNING and i not in replaced]
-    dead = [i for i in inst if status_of(i) in TERMINAL and i not in replaced]
+    dead = [i for i in inst if i not in replaced and is_dead(i)]
     # kept = running + still-booting + any UNKNOWN status: everything we don't destroy,
     # and everything that counts toward capacity (so a slow ~7min image pull, reported
     # as a booting/unknown status, doesn't trigger a duplicate rent next cycle).
-    kept = [i for i in inst if status_of(i) not in TERMINAL and i not in replaced]
+    kept = [i for i in inst if i not in replaced and i not in dead]
     if DRY_RUN:
         out, ok = vast(["show", "instances", "--raw"])
         if ok:
