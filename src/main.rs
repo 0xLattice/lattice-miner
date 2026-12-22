@@ -421,12 +421,15 @@ mod serve_tests {
         let (send, jobs) = std::sync::mpsc::channel();
         send.send(r#"{"workId":"a","prefixHex":"00","target":"ff","startNonce":7}"#.into())
             .unwrap();
-        // Hits every 250 nonces, searched 100 at a time.
+        // Hits every 250 nonces, each hash lower than the last, searched 100
+        // at a time.
         let mut searches = vec![];
         serve(100, jobs, Lines(0), |_, _, start, count| {
             searches.push((start, count));
             let hit = start.div_ceil(250) * 250;
-            Ok((hit < start + count).then_some((hit, [0; 32])))
+            let mut hash = [0xff; 32];
+            hash[0] = 0xff - (hit / 250) as u8;
+            Ok((hit < start + count).then_some((hit, hash)))
         });
         assert_eq!(searches[0], (7, 100));
         let mut expected = 7;
