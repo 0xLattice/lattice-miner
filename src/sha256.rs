@@ -1,8 +1,8 @@
 //! A minimal SHA-256 that exposes the **midstate** (the 8-word state after the
 //! complete 64-byte blocks of a constant prefix). The host computes the midstate
 //! once; each GPU thread resumes from it over only the 1–2 final blocks that
-//! contain the 8-byte nonce. `finalize_from_midstate` is the exact computation
-//! the Metal/CUDA kernels mirror — it is the per-nonce oracle.
+//! contain the 8-byte nonce. `finalize_from_midstate` is the per-nonce oracle
+//! every hit a kernel reports is checked against.
 
 pub const H0: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
@@ -19,17 +19,10 @@ pub const K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-/// One SHA-256 compression of a 64-byte block into `state`.
-pub fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
+/// The 64-word message schedule of one block, given as 16 big-endian words.
+fn schedule(block: &[u32]) -> [u32; 64] {
     let mut w = [0u32; 64];
-    for t in 0..16 {
-        w[t] = u32::from_be_bytes([
-            block[4 * t],
-            block[4 * t + 1],
-            block[4 * t + 2],
-            block[4 * t + 3],
-        ]);
-    }
+    w[..16].copy_from_slice(&block[..16]);
     for t in 16..64 {
         let s0 = w[t - 15].rotate_right(7) ^ w[t - 15].rotate_right(18) ^ (w[t - 15] >> 3);
         let s1 = w[t - 2].rotate_right(17) ^ w[t - 2].rotate_right(19) ^ (w[t - 2] >> 10);
@@ -38,22 +31,17 @@ pub fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
             .wrapping_add(w[t - 7])
             .wrapping_add(s1);
     }
-    let mut a = state[0];
-    let mut b = state[1];
-    let mut c = state[2];
-    let mut d = state[3];
-    let mut e = state[4];
-    let mut f = state[5];
-    let mut g = state[6];
-    let mut h = state[7];
-    for t in 0..64 {
+    w
+}
+
+/// Rounds `range` of a compression on the working variables `v` (a..h),
+/// round `t` adding `kw[t]`, the round constant plus the schedule word.
+pub(crate) fn rounds(v: &mut [u32; 8], kw: &[u32; 64], range: std::ops::Range<usize>) {
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *v;
+    for t in range {
         let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
         let ch = (e & f) ^ ((!e) & g);
-        let t1 = h
-            .wrapping_add(s1)
-            .wrapping_add(ch)
-            .wrapping_add(K[t])
-            .wrapping_add(w[t]);
+        let t1 = h.wrapping_add(s1).wrapping_add(ch).wrapping_add(kw[t]);
         let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
         let maj = (a & b) ^ (a & c) ^ (b & c);
         let t2 = s0.wrapping_add(maj);
@@ -66,14 +54,31 @@ pub fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
         b = a;
         a = t1.wrapping_add(t2);
     }
-    state[0] = state[0].wrapping_add(a);
-    state[1] = state[1].wrapping_add(b);
-    state[2] = state[2].wrapping_add(c);
-    state[3] = state[3].wrapping_add(d);
-    state[4] = state[4].wrapping_add(e);
-    state[5] = state[5].wrapping_add(f);
-    state[6] = state[6].wrapping_add(g);
-    state[7] = state[7].wrapping_add(h);
+    *v = [a, b, c, d, e, f, g, h];
+}
+
+/// The round constants plus the schedule of `block`.
+pub(crate) fn round_inputs(block: &[u32]) -> [u32; 64] {
+    let w = schedule(block);
+    std::array::from_fn(|t| K[t].wrapping_add(w[t]))
+}
+
+/// `state` plus the working variables, the end of a compression.
+pub(crate) fn feed_forward(state: &mut [u32; 8], v: &[u32; 8]) {
+    for (s, v) in state.iter_mut().zip(v) {
+        *s = s.wrapping_add(*v);
+    }
+}
+
+/// One SHA-256 compression of a 64-byte block into `state`.
+pub fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
+    let words: Vec<u32> = block
+        .chunks_exact(4)
+        .map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let mut v = *state;
+    rounds(&mut v, &round_inputs(&words), 0..64);
+    feed_forward(state, &v);
 }
 
 /// Constant inputs the GPU kernel needs to resume hashing per nonce.
@@ -106,19 +111,8 @@ pub fn midstate_for_prefix(prefix: &[u8]) -> Midstate {
 /// `SHA256(prefix ‖ nonce_be64)` computed by resuming from the midstate over the
 /// final block(s) — the exact per-nonce computation the GPU kernel performs.
 pub fn finalize_from_midstate(ms: &Midstate, nonce: u64) -> [u8; 32] {
-    // Final region = tail ‖ nonce_be64 ‖ 0x80 ‖ zeros ‖ (total_len*8 as u64 BE),
-    // padded to a multiple of 64.
-    let mut region = ms.tail.clone();
-    region.extend_from_slice(&nonce.to_be_bytes());
-    region.push(0x80);
-    while !(region.len() + 8).is_multiple_of(64) {
-        region.push(0);
-    }
-    let bit_len = (ms.total_len as u64) * 8;
-    region.extend_from_slice(&bit_len.to_be_bytes());
-
     let mut state = ms.state;
-    for chunk in region.chunks_exact(64) {
+    for chunk in final_region(ms, nonce).chunks_exact(64) {
         let mut block = [0u8; 64];
         block.copy_from_slice(chunk);
         compress(&mut state, &block);
@@ -129,6 +123,19 @@ pub fn finalize_from_midstate(ms: &Midstate, nonce: u64) -> [u8; 32] {
         out[4 * i..4 * i + 4].copy_from_slice(&state[i].to_be_bytes());
     }
     out
+}
+
+/// The final block(s): tail ‖ nonce_be64 ‖ 0x80 ‖ zeros ‖ the preimage's
+/// length in bits as a big-endian u64, padded to a multiple of 64 bytes.
+pub(crate) fn final_region(ms: &Midstate, nonce: u64) -> Vec<u8> {
+    let mut region = ms.tail.clone();
+    region.extend_from_slice(&nonce.to_be_bytes());
+    region.push(0x80);
+    while !(region.len() + 8).is_multiple_of(64) {
+        region.push(0);
+    }
+    region.extend_from_slice(&((ms.total_len as u64) * 8).to_be_bytes());
+    region
 }
 
 #[cfg(test)]
