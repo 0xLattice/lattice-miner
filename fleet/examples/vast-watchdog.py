@@ -35,10 +35,15 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
                                                             CUDA>=12.6 GPU)
   FLEET_MAX_DPH        do not rent above this $/hr          (default: no limit)
   FLEET_HEARTBEAT_URL  dead-man's-switch ping (e.g. healthchecks.io)  (default none)
+<<<<<<< HEAD
   FLEET_DRY_RUN        1: say what would be destroyed and rented, change nothing
   FLEET_REPLACE        instance ids to destroy and rent again, as if dead: to move a
                        box to a new image, which a running box never pulls
                        (default none; ids without FLEET_LABEL are never touched)
+=======
+  FLEET_DRY_RUN        1: say what would be destroyed and rented, with each
+                       instance's bring-up and last log lines; change nothing
+>>>>>>> origin/watchdog-dry-run-logs
   VASTAI_BIN           vastai CLI path                     (default vastai)
 """
 import json
@@ -205,7 +210,14 @@ def main():
 
     if DRY_RUN:
         for i in inst:
-            print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr")
+            print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr "
+                  f"gpu={i.get('gpu_util')}% {i.get('gpu_temp')}C cpu={i.get('cpu_util')}")
+            # Its bring-up (the GPU's speed among it), then its last lines.
+            out, ok = vast(["logs", str(i["id"]), "--tail", "2000"])
+            lines = out.splitlines() if ok else []
+            boot = [line for line in lines if line.startswith("mining bring-up:")]
+            for line in boot[:6] + ["…"] + lines[-25:] if boot else lines[-25:]:
+                print(f"    | {line}")
 
     failed = False
     for i in dead + replaced:
