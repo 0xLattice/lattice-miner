@@ -36,6 +36,9 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
   FLEET_MAX_DPH        do not rent above this $/hr          (default: no limit)
   FLEET_HEARTBEAT_URL  dead-man's-switch ping (e.g. healthchecks.io)  (default none)
   FLEET_DRY_RUN        1: say what would be destroyed and rented, change nothing
+  FLEET_REPLACE        instance ids to destroy and rent again, as if dead: to move a
+                       box to a new image, which a running box never pulls
+                       (default none; ids without FLEET_LABEL are never touched)
   VASTAI_BIN           vastai CLI path                     (default vastai)
 """
 import json
@@ -52,6 +55,7 @@ IMAGE = os.environ.get("FLEET_IMAGE", "ghcr.io/0xlattice/lattice-miner-gpu:main"
 ONSTART = os.environ.get("FLEET_ONSTART", "/usr/local/bin/gpu-entrypoint")
 DISK = os.environ.get("FLEET_DISK", "32")
 RECIPIENTS = os.environ.get("FLEET_RECIPIENTS", "").strip()
+REPLACE = set(os.environ.get("FLEET_REPLACE", "").replace(",", " ").split())
 HOSTED_CHAINS = os.environ.get("FLEET_HOSTED_CHAINS", "").strip()
 # GPU-model-AGNOSTIC by design: the miner runs on any CUDA GPU, so any model
 # qualifies. cuda_vers>=12.6 = the host driver can run the image's
@@ -178,29 +182,35 @@ def main():
         # missed heartbeat rather than silently look healthy.
         return 0
 
-    running = [i for i in inst if status_of(i) in RUNNING]
-    dead = [i for i in inst if status_of(i) in TERMINAL]
+    unknown = REPLACE - {str(i["id"]) for i in inst}
+    if unknown:
+        print(f"FLEET_REPLACE names no instance labelled {LABEL}: {' '.join(sorted(unknown))}")
+        return 1
+    replaced = [i for i in inst if str(i["id"]) in REPLACE]
+    running = [i for i in inst if status_of(i) in RUNNING and i not in replaced]
+    dead = [i for i in inst if status_of(i) in TERMINAL and i not in replaced]
     # kept = running + still-booting + any UNKNOWN status: everything we don't destroy,
     # and everything that counts toward capacity (so a slow ~7min image pull, reported
     # as a booting/unknown status, doesn't trigger a duplicate rent next cycle).
-    kept = [i for i in inst if status_of(i) not in TERMINAL]
+    kept = [i for i in inst if status_of(i) not in TERMINAL and i not in replaced]
     if DRY_RUN:
         out, ok = vast(["show", "instances", "--raw"])
         if ok:
             others = [i for i in json.loads(out) if i.get("label") != LABEL]
             print(f"instances without the label, never touched: {len(others)}")
     print(f"label={LABEL}: running={len(running)} kept(incl. booting)={len(kept)} "
-          f"dead={len(dead)} desired={DESIRED}")
+          f"dead={len(dead)} replaced={len(replaced)} desired={DESIRED}")
 
     if DRY_RUN:
         for i in inst:
             print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr")
 
-    for i in dead:
+    for i in dead + replaced:
+        why = "replaced" if i in replaced else "dead"
         if DRY_RUN:
-            print(f"  dry run: would destroy {i['id']} (status={status_of(i)})")
+            print(f"  dry run: would destroy {why} instance {i['id']} (status={status_of(i)})")
             continue
-        print(f"  destroying dead instance {i['id']} (status={status_of(i)})")
+        print(f"  destroying {why} instance {i['id']} (status={status_of(i)})")
         vast(["destroy", "instance", str(i["id"])])
 
     have = len(kept)

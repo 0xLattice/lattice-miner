@@ -19,6 +19,9 @@ on:
         description: 'Only say what would be destroyed and rented'
         type: boolean
         default: false
+      replace:
+        description: 'Instance ids to destroy and rent again (to move them to a new image)'
+        required: false
 
 concurrency:
   group: fleet-watchdog       # never overlap two reconcile runs
@@ -43,6 +46,7 @@ jobs:
           VAST_API_KEY: ${{ secrets.VAST_API_KEY }}
           FLEET_HEARTBEAT_URL: ${{ secrets.FLEET_HEARTBEAT_URL }}
           FLEET_DRY_RUN: ${{ github.event.inputs.dry_run }}
+          FLEET_REPLACE: ${{ github.event.inputs.replace }}
           FLEET_LABEL: ${{ vars.FLEET_LABEL || 'nexus-miner' }}
           FLEET_DESIRED: ${{ github.event.inputs.desired || vars.FLEET_DESIRED || '1' }}
           FLEET_IMAGE: ${{ vars.FLEET_IMAGE || 'ghcr.io/0xlattice/lattice-miner-gpu:main' }}
