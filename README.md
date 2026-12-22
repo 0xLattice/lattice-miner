@@ -165,14 +165,16 @@ Built in phases, each gated on reproducing the previous one bit-for-bit:
       rental: vast.ai / RunPod / Lambda).
 - [x] **Phase 5 — OpenCL** (`--backend opencl`, AMD / NVIDIA / Intel). One
       backend for every non-Apple GPU via the platform OpenCL ICD.
-- [x] **Phase 6 — per-job precompute** (CUDA and OpenCL, one shared kernel in
-      `src/gpu_kernel.rs`). A kernel is compiled for the prefix's tail length,
+- [x] **Phase 6 — per-job precompute** (CUDA, OpenCL and Metal, one shared
+      kernel in `src/gpu_kernel.rs`). A kernel is compiled for the prefix's tail length,
       so the nonce's place is fixed at compile time; the host does the rounds
       before the nonce's first word and the whole schedule of a second final
       block once per job. For a Nexus prefix (two final blocks, the nonce at
       the end of the first) that removes 14 rounds and 48 schedule words of
       each attempt's 128 rounds and 96 schedule words. Each kernel is checked
-      against the CPU search before its first use.
+      against the CPU search before its first use. Measured on a Nexus prefix
+      (2026-12-22): Titan Xp (CUDA) 1.97 GH/s; M4 Pro (Metal) 1.05 GH/s, where
+      the Metal kernel before it did 0.69.
 
 The throughput figures above are inherited benchmarks, not measurements
 revalidated by this port. See [PORTING.md](PORTING.md) for the dated Metal
@@ -182,11 +184,11 @@ Backend kernels are intended to reproduce the CPU oracle bit-for-bit, and the ho
 **re-verifies every hit** against `sha256::finalize_from_midstate` before
 reporting it. Metal initialization, execution and invalid-result failures return
 a nonzero worker exit; they never report an exhausted range. CUDA/OpenCL keep
-their hit assertions, and fail the assignment when a kernel just compiled
-finds other than the CPU search over a million nonces.
+their hit assertions, and every backend fails the assignment when a kernel just
+compiled finds other than the CPU search over a million nonces.
 
-Backends are a thin Rust host calling native kernels: Metal's own, and one C
-kernel CUDA and OpenCL both compile, each to its native ISA, where SHA-256's
+Backends are a thin Rust host calling one C kernel that CUDA, OpenCL and Metal
+all compile, each to its native ISA, where SHA-256's
 rotates and 3-input booleans are one instruction. **Metal runs only on macOS** (Apple GPU isn't visible inside
 Linux containers); **CUDA/OpenCL** are how the network is mined on commodity and
 cloud GPUs — essential for hashpower beyond Apple Silicon.

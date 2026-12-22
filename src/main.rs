@@ -17,7 +17,7 @@ mod sha256;
 #[cfg(target_os = "macos")]
 mod metal_backend;
 
-#[cfg(any(feature = "cuda", feature = "opencl"))]
+#[cfg(any(feature = "cuda", feature = "opencl", target_os = "macos"))]
 mod gpu_kernel;
 
 #[cfg(feature = "cuda")]
