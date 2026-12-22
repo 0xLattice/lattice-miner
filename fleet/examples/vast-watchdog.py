@@ -87,10 +87,12 @@ RUNNING = {"running"}
 TERMINAL = {"exited", "offline", "inactive", "error"}
 
 
-def vast(args):
-    """Run a vastai CLI command, returning (stdout, ok). Fails safe on any launch error."""
+def vast(args, answer=None):
+    """Run a vastai CLI command, returning (stdout, ok). Fails safe on any launch error.
+    `answer` is typed at any question it asks."""
     try:
-        r = subprocess.run([VAST, *args], capture_output=True, text=True, timeout=120)
+        r = subprocess.run([VAST, *args], input=answer, capture_output=True, text=True,
+                           timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
         print(f"  ! could not run vastai {' '.join(args[:2])}: {e}")
         return "", False
@@ -212,9 +214,10 @@ def main():
             print(f"  dry run: would destroy {why} instance {i['id']} (status={status_of(i)})")
             continue
         print(f"  destroying {why} instance {i['id']} (status={status_of(i)})")
-        # The CLI exits 0 when Vast refuses, printing Vast's reason instead.
-        out, ok = vast(["destroy", "instance", str(i["id"])])
-        if not (ok and out.strip().startswith("destroying instance")):
+        # The CLI asks to confirm, and exits 0 when the destroy does not happen,
+        # printing why instead.
+        out, ok = vast(["destroy", "instance", str(i["id"])], answer="y\n")
+        if not (ok and f"destroying instance {i['id']}" in out):
             print(f"  ! instance {i['id']} not destroyed: {out.strip()[:300]}")
             failed = True
             if i in replaced:
