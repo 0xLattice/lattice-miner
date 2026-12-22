@@ -197,9 +197,20 @@ def rent_replacement(exclude=()):
                  f"-e {shlex.quote('HOSTED_CHAINS=' + HOSTED_CHAINS)}",
         "--onstart-cmd", ONSTART, "--label", LABEL, "--raw",
     ])
-    success = ok and '"success":true' in out.replace(" ", "")
-    print("  -> rented" if success else f"  -> rent failed: {out.strip()[:200]}")
-    return o["id"] if success else None
+    # Vast's answer names the new box (`new_contract`) and carries that box's
+    # own API key: never print it. A box is made when a contract is named,
+    # even when `success` says false (seen 2026-12-22).
+    try:
+        answer = json.loads(out) if ok else {}
+    except json.JSONDecodeError:
+        answer = {}
+    contract = answer.get("new_contract") if isinstance(answer, dict) else None
+    if contract:
+        print(f"  -> rented: instance {contract}")
+        return o["id"]
+    why = {k: answer.get(k) for k in ("error", "msg") if isinstance(answer, dict) and answer.get(k)}
+    print(f"  -> rent failed: {why or 'no instance named in the answer'}")
+    return None
 
 
 def ping_heartbeat():
