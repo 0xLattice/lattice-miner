@@ -35,15 +35,11 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
                                                             CUDA>=12.6 GPU)
   FLEET_MAX_DPH        do not rent above this $/hr          (default: no limit)
   FLEET_HEARTBEAT_URL  dead-man's-switch ping (e.g. healthchecks.io)  (default none)
-<<<<<<< HEAD
-  FLEET_DRY_RUN        1: say what would be destroyed and rented, change nothing
+  FLEET_DRY_RUN        1: say what would be destroyed and rented, with each
+                       instance's bring-up and last log lines; change nothing
   FLEET_REPLACE        instance ids to destroy and rent again, as if dead: to move a
                        box to a new image, which a running box never pulls
                        (default none; ids without FLEET_LABEL are never touched)
-=======
-  FLEET_DRY_RUN        1: say what would be destroyed and rented, with each
-                       instance's bring-up and last log lines; change nothing
->>>>>>> origin/watchdog-dry-run-logs
   VASTAI_BIN           vastai CLI path                     (default vastai)
 """
 import json
