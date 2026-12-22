@@ -195,7 +195,8 @@ def main():
 
     if DRY_RUN:
         for i in inst:
-            print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr")
+            print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr "
+                  f"gpu={i.get('gpu_util')}% {i.get('gpu_temp')}C cpu={i.get('cpu_util')}")
             out, ok = vast(["logs", str(i["id"]), "--tail", "25"])
             for line in out.splitlines() if ok else []:
                 print(f"    | {line}")
