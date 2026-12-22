@@ -1,5 +1,5 @@
-//! The search kernel the CUDA and OpenCL backends share, written once in the C
-//! both compile, with a few lines of each one's dialect in front.
+//! The search kernel the CUDA, OpenCL and Metal backends share, written once
+//! in the C all three compile, with a few lines of each one's dialect in front.
 //!
 //! A kernel is compiled for one tail length (the prefix's bytes after its last
 //! whole block), so where the nonce sits is known at compile time: its words
@@ -9,7 +9,9 @@
 //! kernel at all. The host does them once per job ([`Job`]), whose
 //! `hash` is this kernel step for step.
 
-use crate::sha256::{feed_forward, final_region, round_inputs, rounds, Midstate, K};
+#[cfg(test)]
+use crate::sha256::feed_forward;
+use crate::sha256::{final_region, round_inputs, rounds, Midstate, K};
 
 /// Where each part of a [`Job`] starts, in words; the kernels are compiled
 /// with the same offsets ([`source`]).
@@ -26,6 +28,7 @@ pub const JOB_LEN: usize = 120;
 /// it; [`Job::hash`] is what they compute, step for step.
 pub struct Job {
     /// The bytes of the prefix after its last whole block.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub tail_len: usize,
     /// The midstate; the working variables after the rounds of the first
     /// final block that come before the nonce; the final blocks' words with
@@ -128,6 +131,7 @@ impl Job {
 
 /// CUDA: the job is passed by value, so every word of it is a kernel
 /// parameter, read from the constant bank.
+#[cfg(feature = "cuda")]
 pub const CUDA: &str = r#"
 typedef unsigned int uint;
 typedef unsigned long long ulong;
@@ -136,22 +140,52 @@ struct Job { uint v[JOB_LEN]; };
 #define CONSTANT __constant__
 #define JOB_PARAM const struct Job job
 #define JOB(i) job.v[i]
+#define BASE_PARAM const ulong base
+#define COUNT_PARAM const ulong count
 #define FOUND_PARAM uint *found
+#define GRID_PARAM
 #define GLOBAL_ID ((ulong)blockIdx.x * blockDim.x + threadIdx.x)
 #define ATOMIC_MIN(p, v) atomicMin(p, v)
 #define ROTR(x, n) __funnelshift_r(x, x, n)
+#define UNROLL _Pragma("unroll")
 "#;
 
 /// OpenCL: the job is a constant buffer.
+#[cfg(feature = "opencl")]
 pub const OPENCL: &str = r#"
 #define KERNEL __kernel
 #define CONSTANT __constant
 #define JOB_PARAM __constant const uint *job
 #define JOB(i) job[i]
+#define BASE_PARAM const ulong base
+#define COUNT_PARAM const ulong count
 #define FOUND_PARAM __global volatile uint *found
+#define GRID_PARAM
 #define GLOBAL_ID ((ulong)get_global_id(0))
 #define ATOMIC_MIN(p, v) atomic_min(p, v)
 #define ROTR(x, n) rotate(x, 32u - (n))
+#define UNROLL _Pragma("unroll")
+"#;
+
+/// Metal: every argument is a buffer, the job a constant one; the thread's
+/// place in the grid is an argument too.
+#[cfg(target_os = "macos")]
+pub const METAL: &str = r#"
+#include <metal_stdlib>
+using namespace metal;
+#define KERNEL kernel
+#define CONSTANT constant
+#define JOB_PARAM constant uint *job [[buffer(0)]]
+#define JOB(i) job[i]
+#define BASE_PARAM constant ulong &base [[buffer(1)]]
+#define COUNT_PARAM constant ulong &count [[buffer(2)]]
+#define FOUND_PARAM device atomic_uint *found [[buffer(3)]]
+#define GRID_PARAM , uint grid_id [[thread_position_in_grid]]
+#define GLOBAL_ID ((ulong)grid_id)
+#define ATOMIC_MIN(p, v) atomic_fetch_min_explicit(p, v, memory_order_relaxed)
+#define ROTR(x, n) rotate(x, 32u - (n))
+/* A bare `unroll` is not taken: the rounds would stay loops over w[]. */
+#define UNROLL _Pragma("clang loop unroll(full)")
 "#;
 
 /// The kernel `search` in `dialect`, for prefixes whose tail is `tail_len`
@@ -193,7 +227,7 @@ const BODY: &str = r#"
     : (k) == FIRST + 1 ? (SHIFT == 0 ? lo : (hi << ((32 - SHIFT) & 31)) | (lo >> SHIFT)) \
     : ((k) == FIRST + 2 && SHIFT != 0) ? lo << ((32 - SHIFT) & 31) : 0u)
 
-KERNEL void search(JOB_PARAM, const ulong base, const ulong count, FOUND_PARAM)
+KERNEL void search(JOB_PARAM, BASE_PARAM, COUNT_PARAM, FOUND_PARAM GRID_PARAM)
 {
     ulong gid = GLOBAL_ID;
     if (gid >= count) return;
@@ -201,13 +235,13 @@ KERNEL void search(JOB_PARAM, const ulong base, const ulong count, FOUND_PARAM)
     uint hi = (uint)(nonce >> 32), lo = (uint)nonce;
 
     uint w[16];
-    #pragma unroll
+    UNROLL
     for (int i = 0; i < 16; i++) w[i] = JOB(JOB_WORDS + i) | NONCE(i);
     uint a = JOB(JOB_WORKING), b = JOB(JOB_WORKING + 1), c = JOB(JOB_WORKING + 2),
          d = JOB(JOB_WORKING + 3), e = JOB(JOB_WORKING + 4), f = JOB(JOB_WORKING + 5),
          g = JOB(JOB_WORKING + 6), h = JOB(JOB_WORKING + 7);
     /* The rounds before FIRST are done: the working variables are after them. */
-    #pragma unroll
+    UNROLL
     for (int t = FIRST; t < 64; t++) SCHEDULED_ROUND(t)
     uint s[8];
     s[0] = JOB(JOB_MIDSTATE) + a; s[1] = JOB(JOB_MIDSTATE + 1) + b;
@@ -220,19 +254,19 @@ KERNEL void search(JOB_PARAM, const ulong base, const ulong count, FOUND_PARAM)
     a = s[0]; b = s[1]; c = s[2]; d = s[3]; e = s[4]; f = s[5]; g = s[6]; h = s[7];
 #if TAIL + 8 <= 64
     /* None of the nonce in it: its round inputs are the job's. */
-    #pragma unroll
+    UNROLL
     for (int t = 0; t < 64; t++) ROUND(JOB(JOB_SECOND_BLOCK + t))
 #else
-    #pragma unroll
+    UNROLL
     for (int i = 0; i < 16; i++) w[i] = JOB(JOB_WORDS + 16 + i) | NONCE(16 + i);
-    #pragma unroll
+    UNROLL
     for (int t = 0; t < 64; t++) SCHEDULED_ROUND(t)
 #endif
     s[0] += a; s[1] += b; s[2] += c; s[3] += d; s[4] += e; s[5] += f; s[6] += g; s[7] += h;
 #endif
 
     /* The digest, big-endian, at most the target? */
-    #pragma unroll
+    UNROLL
     for (int i = 0; i < 8; i++) {
         uint t = JOB(JOB_TARGET + i);
         if (s[i] != t) {
