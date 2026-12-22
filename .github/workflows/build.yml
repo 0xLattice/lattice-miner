@@ -38,13 +38,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libatomic1 libcurl4 libjavascriptcoregtk-4.1-0 libsqlite3-0 libxml2
       # Two of the runner's four cores: the node needs the others.
-      - run: |
-          (n=0; while sleep 1; do n=$((n+1)); [ $n -gt 90 ] && [ $((n % 10)) -ne 0 ] && continue
-             log=$(ls /tmp/lattice-miner-integration-*/miner.log 2>/dev/null | head -1)
-             echo "MON $(date +%T) miner=$(ps -C lattice-miner -o rss= | awk '{s+=$1} END {print int(s/1024)}')M node=$(ps -C lattice-node -o rss= | awk '{s+=$1} END {print int(s/1024)}')M avail=$(free -m | awk '/Mem:/{print $7}')M lines=$([ -n "$log" ] && wc -l < "$log") | $([ -n "$log" ] && tail -c 300 "$log" | tail -1 | cut -c1-120)"
-             [ -n "$log" ] && echo "MON   $(tail -c 20000 "$log" | grep DEBUG | tail -1)"
-           done) &
-          python3 coordinator/tools/node-integration.py --node-bin node-bin --cpu-workers 2 --hard-bits 28
+      - run: python3 coordinator/tools/node-integration.py --node-bin node-bin --cpu-workers 2 --hard-bits 28
 
   # Default build (Metal + CPU) and the golden-reference tests. Metal needs macOS;
   # the SHA-256 vector + meets_target tests are the oracle the GPU kernels mirror.

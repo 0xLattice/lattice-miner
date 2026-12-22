@@ -88,6 +88,9 @@ over one kept-alive connection, so a busy node is never asked side by side. A
 hit moves the same work on to the next harder target it does not clear,
 keeping its place in the nonces, or idles the workers when it clears them all
 (the share-target rule): the workers look only for what no hit has cleared.
+Each worker also applies it itself, at once: after a hit it prints only a
+lower hash, until its next job, so a target the miner has not yet raised
+(an easy chain, a template just replaced) costs a few hits, not one per hash.
 An accepted block idles the workers until the next template; `childOnly` and
 `duplicate` change nothing; any other refusal idles the work and fetches a
 template at once, searched from its own target. A worker started again after a
@@ -135,9 +138,12 @@ per line on stdin and prints one JSON line per winning nonce, lowest first:
 A job with a new `workId` starts a search at its `startNonce`; the same
 `workId` again changes only the target, and the search goes on from where it
 is. A job sent while searching takes effect at the next hit or the next chunk
-of nonces (16 M on a GPU, one kernel launch), whichever comes first. A target
-of zero, which no hash meets, idles the worker where it is until the next job.
-Every backend supports it.
+of nonces (16 M on a GPU, one kernel launch), whichever comes first. After a hit
+the worker searches on at a target just below the hit's hash, so it prints
+only a lower one, until the next job line sets the target again: a hash no
+lower than the last hit's meets nothing that hit did not. A target of zero,
+which no hash meets, idles the worker where it is until the next job. Every
+backend supports it.
 
 ## Status
 

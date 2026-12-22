@@ -42,8 +42,9 @@ pub trait NodeClient: Send + Sync + 'static {
 
 /// A worker that runs for a whole session.
 pub trait StreamWorker: Send + Sync + 'static {
-    /// Searches each job `jobs` brings, sending every hit to `hits`, until
-    /// `jobs` closes (`Ok`) or the worker fails. A zero target idles it.
+    /// Searches each job `jobs` brings, sending to `hits` every hit lower
+    /// than all it sent since the last job, until `jobs` closes (`Ok`) or the
+    /// worker fails. A zero target idles it.
     fn stream(
         &self,
         jobs: mpsc::UnboundedReceiver<Job>,
@@ -247,7 +248,6 @@ impl Session {
         }
         self.current = Some((work.clone(), target));
         for (worker, (_, jobs)) in &self.running {
-            debug::count(3);
             let _ = jobs.send(self.job(work.clone(), target, *worker));
         }
     }
@@ -269,14 +269,8 @@ impl Session {
     /// all: the Stratum share-target rule, so another hit is a solution the
     /// node has not been sent yet.
     fn found(&mut self, hit: StreamHit) {
-        debug::count(0);
         if self.forgotten.as_ref() == Some(&hit.work_id) {
-            debug::count(1);
-            debug::report(self.queue.len(), self.current.as_ref().map(|(w, t)| (w.work_id.clone(), *t)), &hit);
             return;
-        }
-        if self.current.as_ref().is_none_or(|(w, _)| w.work_id != hit.work_id) {
-            debug::count(2);
         }
         if let Some((work, target)) = self
             .current
@@ -297,7 +291,6 @@ impl Session {
             }
         }
         self.queue.push_back(hit);
-        debug::report(self.queue.len(), self.current.as_ref().map(|(w, t)| (w.work_id.clone(), *t)), self.queue.back().unwrap());
         self.submit_next();
     }
 
@@ -547,28 +540,5 @@ async fn until(at: Option<Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
-    }
-}
-
-/// Temporary: counters printed once a second while diagnosing CI memory.
-mod debug {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    pub fn count(i: usize) {
-        COUNTS[i].fetch_add(1, Ordering::Relaxed);
-    }
-    pub fn report(queue: usize, current: Option<(String, crate::Target)>, hit: &crate::StreamHit) {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        if LAST.swap(now, Ordering::Relaxed) == now {
-            return;
-        }
-        let c: Vec<u64> = COUNTS.iter().map(|c| c.load(Ordering::Relaxed)).collect();
-        eprintln!(
-            "DEBUG hits={} forgottenDropped={} notCurrent={} jobsSent={} queue={} current={:?} hit={} {}",
-            c[0], c[1], c[2], c[3], queue,
-            current.map(|(w, t)| (w.chars().rev().take(8).collect::<String>(), hex::encode(&t[..4]))),
-            hit.work_id.chars().rev().take(8).collect::<String>(), hit.nonce
-        );
     }
 }
