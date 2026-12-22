@@ -35,7 +35,8 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
                                                             CUDA>=12.6 GPU)
   FLEET_MAX_DPH        do not rent above this $/hr          (default: no limit)
   FLEET_HEARTBEAT_URL  dead-man's-switch ping (e.g. healthchecks.io)  (default none)
-  FLEET_DRY_RUN        1: say what would be destroyed and rented, change nothing
+  FLEET_DRY_RUN        1: say what would be destroyed and rented, with each
+                       instance's bring-up and last log lines; change nothing
   FLEET_REPLACE        instance ids to destroy and rent again, as if dead: to move a
                        box to a new image, which a running box never pulls
                        (default none; ids without FLEET_LABEL are never touched)
@@ -87,10 +88,12 @@ RUNNING = {"running"}
 TERMINAL = {"exited", "offline", "inactive", "error"}
 
 
-def vast(args):
-    """Run a vastai CLI command, returning (stdout, ok). Fails safe on any launch error."""
+def vast(args, answer=None):
+    """Run a vastai CLI command, returning (stdout, ok). Fails safe on any launch error.
+    `answer` is typed at any question it asks."""
     try:
-        r = subprocess.run([VAST, *args], capture_output=True, text=True, timeout=120)
+        r = subprocess.run([VAST, *args], input=answer, capture_output=True, text=True,
+                           timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
         print(f"  ! could not run vastai {' '.join(args[:2])}: {e}")
         return "", False
@@ -203,15 +206,30 @@ def main():
 
     if DRY_RUN:
         for i in inst:
-            print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr")
+            print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr "
+                  f"gpu={i.get('gpu_util')}% {i.get('gpu_temp')}C cpu={i.get('cpu_util')}")
+            # Its bring-up (the GPU's speed among it), then its last lines.
+            out, ok = vast(["logs", str(i["id"]), "--tail", "2000"])
+            lines = out.splitlines() if ok else []
+            boot = [line for line in lines if line.startswith("mining bring-up:")]
+            for line in boot[:6] + ["…"] + lines[-25:] if boot else lines[-25:]:
+                print(f"    | {line}")
 
+    failed = False
     for i in dead + replaced:
         why = "replaced" if i in replaced else "dead"
         if DRY_RUN:
             print(f"  dry run: would destroy {why} instance {i['id']} (status={status_of(i)})")
             continue
         print(f"  destroying {why} instance {i['id']} (status={status_of(i)})")
-        vast(["destroy", "instance", str(i["id"])])
+        # The CLI asks to confirm, and exits 0 when the destroy does not happen,
+        # printing why instead.
+        out, ok = vast(["destroy", "instance", str(i["id"])], answer="y\n")
+        if not (ok and f"destroying instance {i['id']}" in out):
+            print(f"  ! instance {i['id']} not destroyed: {out.strip()[:300]}")
+            failed = True
+            if i in replaced:
+                kept.append(i)  # still running: no replacement for it
 
     have = len(kept)
     need = max(0, DESIRED - have)
@@ -234,6 +252,9 @@ def main():
     # than silently looking healthy.
     if DRY_RUN:
         return 0
+    if failed:
+        # A box that would not go is still billing: fail the run so it shows.
+        return 1
     if need == 0 or rented > 0:
         ping_heartbeat()
     else:
