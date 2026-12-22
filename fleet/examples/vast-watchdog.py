@@ -205,13 +205,20 @@ def main():
         for i in inst:
             print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr")
 
+    failed = False
     for i in dead + replaced:
         why = "replaced" if i in replaced else "dead"
         if DRY_RUN:
             print(f"  dry run: would destroy {why} instance {i['id']} (status={status_of(i)})")
             continue
         print(f"  destroying {why} instance {i['id']} (status={status_of(i)})")
-        vast(["destroy", "instance", str(i["id"])])
+        # The CLI exits 0 when Vast refuses, printing Vast's reason instead.
+        out, ok = vast(["destroy", "instance", str(i["id"])])
+        if not (ok and out.strip().startswith("destroying instance")):
+            print(f"  ! instance {i['id']} not destroyed: {out.strip()[:300]}")
+            failed = True
+            if i in replaced:
+                kept.append(i)  # still running: no replacement for it
 
     have = len(kept)
     need = max(0, DESIRED - have)
@@ -234,6 +241,9 @@ def main():
     # than silently looking healthy.
     if DRY_RUN:
         return 0
+    if failed:
+        # A box that would not go is still billing: fail the run so it shows.
+        return 1
     if need == 0 or rented > 0:
         ping_heartbeat()
     else:
