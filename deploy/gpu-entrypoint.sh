@@ -84,6 +84,23 @@ lattice-miner check --config "$ROOT/miner.json"
 # The worker reads its backend from the environment the miner passes on.
 export LATTICE_MINER_BACKEND="${MINER_BACKEND:-cuda}"
 
+# This GPU's speed, in the container log, while it has nothing else to do:
+# twenty billion nonces of a prefix as long as a Nexus one, under a target no
+# hash meets, less the time a search of one nonce takes (the device set up,
+# the kernel compiled and checked). A worker that cannot search, or whose
+# kernel finds other than the CPU search, stops the boot here.
+speed() {
+    lattice-miner-gpu --work-id speed --prefix-hex "$(printf '%01264d' 0)" --target 0 \
+        --count "$1" > /dev/null \
+        || { echo "mining bring-up: the $LATTICE_MINER_BACKEND worker cannot search." >&2; exit 1; }
+}
+t0="$(date +%s.%N)"; speed 1
+t1="$(date +%s.%N)"; speed 20000000000
+t2="$(date +%s.%N)"
+awk -v t0="$t0" -v t1="$t1" -v t2="$t2" -v b="$LATTICE_MINER_BACKEND" 'BEGIN {
+    printf "mining bring-up: %s worker, %.2f GH/s (2e10 nonces in %.1f s, after %.1f s setting up).\n",
+        b, 20 / ((t2 - t1) - (t1 - t0)), t2 - t1, t1 - t0 }'
+
 # The node and the miner run side by side, and the container lives exactly as
 # long as both: when either exits the other is stopped and the container ends
 # with that status, so the host's restart policy (Docker, vast.ai) applies
