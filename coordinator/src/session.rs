@@ -42,8 +42,9 @@ pub trait NodeClient: Send + Sync + 'static {
 
 /// A worker that runs for a whole session.
 pub trait StreamWorker: Send + Sync + 'static {
-    /// Searches each job `jobs` brings, sending every hit to `hits`, until
-    /// `jobs` closes (`Ok`) or the worker fails. A zero target idles it.
+    /// Searches each job `jobs` brings, sending to `hits` every hit lower
+    /// than all it sent since the last job, until `jobs` closes (`Ok`) or the
+    /// worker fails. A zero target idles it.
     fn stream(
         &self,
         jobs: mpsc::UnboundedReceiver<Job>,

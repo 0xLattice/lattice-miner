@@ -103,10 +103,39 @@ mod stream {
             .into()
     }
 
-    /// Every winning nonce in `[from, to)`, lowest first.
+    /// What a stream prints for `[from, to)` with no job line between: each
+    /// winning nonce, lowest first, whose hash is lower than every one before.
     fn hits(prefix: &str, target: &str, from: u64, to: u64) -> Vec<u64> {
-        let target: [u8; 32] = hex::decode(target).unwrap().try_into().unwrap();
-        (from..to).filter(|&n| hash(prefix, n) <= target).collect()
+        let mut bound: [u8; 32] = hex::decode(target).unwrap().try_into().unwrap();
+        let mut printed = vec![];
+        for n in from..to {
+            let h = hash(prefix, n);
+            if h <= bound {
+                printed.push(n);
+                bound = lattice_miner_core::below(&h);
+            }
+        }
+        printed
+    }
+
+    /// Whether `seen`, from `from`, is what a stream prints when a job line
+    /// taken after the first `at_least` hits moves it from target `before` to
+    /// `after`: taken at a hit or at a chunk boundary after one, it starts
+    /// the lowering again from there.
+    fn switched(seen: &[u64], from: u64, before: &str, after: &str, at_least: usize) -> bool {
+        let to = seen.last().unwrap() + 1;
+        (at_least.max(1)..seen.len()).any(|k| {
+            let mut at = seen[k - 1] + 1;
+            while at <= seen[k] {
+                if seen[..k] == hits("deadbeef", before, from, at)[..]
+                    && seen[k..] == hits("deadbeef", after, at, to)[..]
+                {
+                    return true;
+                }
+                at += CHUNK;
+            }
+            false
+        })
     }
 
     fn finish(
@@ -124,14 +153,14 @@ mod stream {
     }
 
     #[test]
-    fn prints_every_hit_lowest_first_and_exits_when_stdin_closes() {
+    fn prints_each_hit_lower_than_the_last_and_exits_when_stdin_closes() {
         let (mut child, mut out) = spawn();
         send(&mut child, "a", "deadbeef", HALF, 5);
-        let mut seen: Vec<u64> = (0..40)
+        let mut seen: Vec<u64> = (0..8)
             .map(|_| next(&mut out, &[("a", "deadbeef")]).unwrap().1)
             .collect();
-        // Closed stdin ends the search; what it printed until then is every
-        // hit from the start, in order.
+        // Closed stdin ends the search; what it printed until then is, from
+        // the start and in order, every hit lower than all before it.
         seen.extend(
             finish(child, out, &[("a", "deadbeef")])
                 .into_iter()
@@ -145,25 +174,19 @@ mod stream {
         let (mut child, mut out) = spawn();
         let p = [("a", "deadbeef")];
         send(&mut child, "a", "deadbeef", HALF, 0);
-        let mut seen: Vec<u64> = (0..10).map(|_| next(&mut out, &p).unwrap().1).collect();
+        let mut seen: Vec<u64> = (0..6).map(|_| next(&mut out, &p).unwrap().1).collect();
         send(&mut child, "a", "deadbeef", SIXTEENTH, 0);
         while *seen.last().unwrap() < 3 * CHUNK {
             seen.push(next(&mut out, &p).unwrap().1);
         }
         finish(child, out, &p);
-        let to = seen.last().unwrap() + 1;
-        // The target changes after some hit (or at a chunk boundary with no
-        // hit before it); the nonces never restart and none is skipped.
-        let (half, sixteenth) = (
-            hits("deadbeef", HALF, 0, to),
-            hits("deadbeef", SIXTEENTH, 0, to),
+        // The target changes after some hit or at a chunk boundary; the
+        // nonces never restart and none is skipped.
+        assert!(
+            switched(&seen, 0, HALF, SIXTEENTH, 6),
+            "no switch point explains {} hits",
+            seen.len()
         );
-        let switched = (10..seen.len()).any(|k| {
-            let at = seen[k - 1] + 1;
-            seen[..k] == half[..half.partition_point(|&n| n < at)]
-                && seen[k..] == sixteenth[sixteenth.partition_point(|&n| n < at)..]
-        });
-        assert!(switched, "no switch point explains {} hits", seen.len());
     }
 
     #[test]
@@ -174,7 +197,7 @@ mod stream {
         next(&mut out, &p).unwrap();
         send(&mut child, "b", "cafe", SIXTEENTH, 1000);
         let mut b = vec![];
-        while b.len() < 20 {
+        while b.len() < 6 {
             let (work, nonce) = next(&mut out, &p).unwrap();
             match work.as_str() {
                 "a" => assert!(b.is_empty(), "a hit for the old work after the new one's"),
@@ -208,7 +231,7 @@ mod stream {
             seen.push(nonce);
         }
         send(&mut child, "a", "deadbeef", HALF, 0);
-        for _ in 0..20 {
+        for _ in 0..4 {
             seen.push(printed.recv().unwrap());
         }
         drop(child.stdin.take());
@@ -217,8 +240,9 @@ mod stream {
         }
         reader.join().unwrap();
         assert!(child.wait().unwrap().success());
-        // Idle searched nothing: the hits go on from where they stopped.
-        assert_eq!(seen, hits("deadbeef", HALF, 0, seen.last().unwrap() + 1));
+        // Idle searched nothing: the hits go on from where they stopped,
+        // lowered again from the job line that ended the idle.
+        assert!(switched(&seen, 0, HALF, HALF, 1), "{seen:?}");
     }
 
     #[test]

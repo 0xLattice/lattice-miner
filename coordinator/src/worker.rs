@@ -122,6 +122,9 @@ impl StreamWorker for CpuWorker {
                             if hits.send(hit).is_err() {
                                 return;
                             }
+                            // Only a lower hash clears anything more, until
+                            // the session says otherwise.
+                            job.target = lattice_miner_core::below(&hash);
                             break;
                         }
                     }

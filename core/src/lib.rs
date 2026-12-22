@@ -10,6 +10,21 @@ use serde::{Deserialize, Serialize};
 /// A 256-bit target, big-endian. A hash wins when `hash <= target`.
 pub type Target = [u8; 32];
 
+/// The easiest target `hash` does not meet, one below it: what a stream
+/// worker searches on at after a hit, since a hash no lower than the hit's
+/// meets only targets the hit met already. Zero for a zero hash.
+pub fn below(hash: &Target) -> Target {
+    let mut t = *hash;
+    for byte in t.iter_mut().rev() {
+        let (next, borrow) = byte.overflowing_sub(1);
+        *byte = next;
+        if !borrow {
+            return t;
+        }
+    }
+    [0; 32]
+}
+
 /// A target from one to 64 hex digits (an optional `0x`, either case),
 /// right-aligned. An empty string is not zero: it is refused.
 pub fn parse_target(s: &str) -> Option<Target> {
@@ -72,7 +87,9 @@ pub struct WorkerOutput {
 
 /// One line a worker in `--stream` mode reads on stdin. A new `work_id`
 /// starts a search at `start_nonce`; the same `work_id` again changes only
-/// the target, and the search goes on from where it is.
+/// the target, and the search goes on from where it is. Each hit lowers the
+/// target the worker searches at to [`below`] the hit's hash, until the next
+/// job line sets it again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamJob {
@@ -83,7 +100,8 @@ pub struct StreamJob {
     pub start_nonce: u64,
 }
 
-/// One line a worker in `--stream` mode prints for each winning nonce.
+/// One line a worker in `--stream` mode prints for each winning nonce: one
+/// whose hash is lower than every hash printed since the last job line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamHit {
@@ -95,6 +113,20 @@ pub struct StreamHit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn below_is_one_less_and_zero_stays_zero() {
+        let mut hash = [0u8; 32];
+        hash[30] = 1;
+        let mut less = [0u8; 32];
+        less[31] = 0xff;
+        assert_eq!(below(&hash), less);
+        assert_eq!(below(&[0xff; 32])[31], 0xfe);
+        assert_eq!(below(&[0; 32]), [0; 32]);
+        let mut one = [0u8; 32];
+        one[31] = 1;
+        assert_eq!(below(&one), [0; 32]);
+    }
 
     #[test]
     fn target_spellings() {

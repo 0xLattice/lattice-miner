@@ -4,7 +4,8 @@
 //! mining-workers.md`): search one immutable nonce range for a nonce
 //! such that `SHA256(prefix || nonce_be64) <= target`, and print one
 //! `WorkerResult` JSON object. With `--stream` it instead follows jobs on
-//! stdin and prints every hit, setting the backend up once.
+//! stdin and prints each hit lower than the last, setting the backend up
+//! once.
 //!
 //! Phase 1 is this pure-Rust CPU search — the **golden reference**. The Metal
 //! (and later CUDA) backends must reproduce it bit-for-bit; the CPU path stays
@@ -63,7 +64,8 @@ struct Args {
     /// Stream mode: set the backend up once, then read one JSON job per line
     /// on stdin (`{"workId","prefixHex","target","startNonce"}`) and print one
     /// JSON line per winning nonce (`{"workId","nonce","hash"}`), lowest
-    /// first, searching on until stdin closes. A job with a new `workId`
+    /// first, searching on until stdin closes; after a hit only a lower hash
+    /// is printed, until the next job line. A job with a new `workId`
     /// starts a search at its `startNonce`; the same `workId` again changes
     /// only the target and keeps the position. A job sent while searching
     /// takes effect at the next hit or chunk of nonces. A target of zero,
@@ -254,6 +256,8 @@ fn serve(
             continue;
         };
         current.nonce = nonce.wrapping_add(1);
+        // Only a lower hash clears anything more, until the next job line.
+        current.target = lattice_miner_core::below(&digest);
         let hit = StreamHit {
             work_id: current.work_id.clone(),
             nonce,
@@ -417,12 +421,15 @@ mod serve_tests {
         let (send, jobs) = std::sync::mpsc::channel();
         send.send(r#"{"workId":"a","prefixHex":"00","target":"ff","startNonce":7}"#.into())
             .unwrap();
-        // Hits every 250 nonces, searched 100 at a time.
+        // Hits every 250 nonces, each hash lower than the last, searched 100
+        // at a time.
         let mut searches = vec![];
         serve(100, jobs, Lines(0), |_, _, start, count| {
             searches.push((start, count));
             let hit = start.div_ceil(250) * 250;
-            Ok((hit < start + count).then_some((hit, [0; 32])))
+            let mut hash = [0xff; 32];
+            hash[0] = 0xff - (hit / 250) as u8;
+            Ok((hit < start + count).then_some((hit, hash)))
         });
         assert_eq!(searches[0], (7, 100));
         let mut expected = 7;

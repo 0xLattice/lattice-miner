@@ -207,6 +207,13 @@ def main():
             for height in range(before[chain] + 1, after[chain] + 1):
                 assert node.block(chain, height)['rewardRecipient'] == addresses[chain], (chain, height)
 
+        # The miner's peak memory: a worker that reports every hash on an easy
+        # chain once filled 15 GB here with hits no lower than the last.
+        status = pathlib.Path(f'/proc/{miner.pid}/status')
+        if status.exists():
+            peak = next(int(l.split()[1]) for l in status.read_text().splitlines() if l.startswith('VmHWM:'))
+            report['minerPeakMiB'] = peak // 1024
+            assert peak < 1 << 20, f'the miner peaked at {peak // 1024} MiB'
         miner.send_signal(signal.SIGTERM)
         assert miner.wait(timeout=30) == 0, miner_log()
         assert miner_log().rstrip().endswith('mining stopped'), miner_log()
