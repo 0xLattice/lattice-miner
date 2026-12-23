@@ -96,6 +96,10 @@ TERMINAL = {"exited", "offline", "inactive", "error"}
 # happens to a box that is mining (its logs still arrive, its GPU figures go
 # stale). Such a box is dead only once its log has been silent this long.
 SILENT = 15 * 60
+# A box that has not started this long after it was rented never will: Vast
+# has been seen to leave one `loading` with no container and its intended
+# state `stopped`, for hours, while it still counted toward the fleet.
+STUCK = 60 * 60
 
 
 def vast(args, answer=None):
@@ -127,6 +131,12 @@ def still_logging(inst):
 
 def is_dead(inst):
     status = status_of(inst)
+    if status == "loading" or (status != "running" and inst.get("intended_status") == "stopped"):
+        age = datetime.datetime.now(datetime.timezone.utc).timestamp() - (inst.get("start_date") or 1e18)
+        if age > STUCK:
+            print(f"  instance {inst['id']} has not started {age / 3600:.1f} h after renting: dead")
+            return True
+        return False
     if status not in TERMINAL:
         return False
     if status == "offline" and still_logging(inst):
@@ -258,7 +268,11 @@ def main():
             out, ok = vast(["logs", str(i["id"]), "--tail", "2000"])
             lines = out.splitlines() if ok else []
             boot = [line for line in lines if line.startswith("mining bring-up:")]
-            for line in boot[:6] + ["…"] + lines[-25:] if boot else lines[-25:]:
+            # The miner's own lines (blocks submitted, refused, failed), which
+            # the node's chatter would push out of the last few lines.
+            miner = [line for line in lines if line.startswith("lattice-miner: ")]
+            last = [line for line in lines[-10:] if line not in miner]
+            for line in boot[:6] + ["…"] + miner[-15:] + ["…"] + last if boot else lines[-25:]:
                 print(f"    | {line}")
 
     failed = False
