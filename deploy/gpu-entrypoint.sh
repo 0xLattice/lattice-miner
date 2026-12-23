@@ -137,9 +137,13 @@ done
 echo "mining bring-up: Nexus caught up (height $height, network $network_height)."
 
 echo "mining bring-up: starting lattice-miner (log $ROOT/mining.log)."
+start=$(( $(wc -c 2>/dev/null < "$ROOT/mining.log" || echo 0) + 1 ))
 lattice-miner run --node "$NEXUS_RPC" --cookie-file "$COOKIE_FILE" \
     --config "$ROOT/miner.json" >> "$ROOT/mining.log" 2>&1 &
 miner_pid=$!
+# The miner's lines (each block submitted, refused or failed) also go to this
+# output, which a host shows (vastai logs) where the file inside is out of reach.
+tail -c +"$start" -F --pid="$miner_pid" "$ROOT/mining.log" 2>/dev/null | sed -u 's/^/lattice-miner: /' &
 
 while kill -0 "$node_pid" 2>/dev/null && kill -0 "$miner_pid" 2>/dev/null; do
     sleep 5
