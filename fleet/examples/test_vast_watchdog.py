@@ -1,5 +1,5 @@
 """The watchdog against a stand-in `vastai`: which boxes it rents, and which
-seller key each gets. Run: python3 -m unittest fleet/examples/test_vast_watchdog.py"""
+seller key each gets. Run: pip install vastai && python3 -m unittest fleet/examples/test_vast_watchdog.py"""
 import json
 import os
 import pathlib
@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from vastai.utils import parse_env  # the real CLI's reading of --env
 
 HERE = pathlib.Path(__file__).parent
 KEYS = [str(n) * 64 for n in range(1, 5)]
@@ -56,7 +58,8 @@ class Watchdog(unittest.TestCase):
         self.boxes()
         _, boxes = self.run_it()
         self.assertEqual([b["label"] for b in boxes.values()], ["nexus-miner"] * 4)
-        self.assertFalse(any("SELL" in b["env"] for b in boxes.values()))
+        for b in boxes.values():
+            self.assertEqual(parse_env(b["env"]), {"RECIPIENTS": "Nexus=bafy", "HOSTED_CHAINS": ""})
 
     def test_boxes_without_a_seller_are_left_until_replaced(self):
         self.boxes(*[(i, "nexus-miner", "running") for i in range(1, 5)])
@@ -64,8 +67,8 @@ class Watchdog(unittest.TestCase):
         out, boxes = self.run_it(FLEET_REPLACE="2", **self.SELL)
         self.assertEqual(sorted(boxes), [1, 3, 4, 1001])
         self.assertEqual(boxes[1001]["label"], "nexus-miner-s1")
-        self.assertIn(f"SELLER_KEY={KEYS[0]}", boxes[1001]["env"])
-        self.assertIn("'SELL=--max-chains 4'", boxes[1001]["env"])
+        self.assertEqual(parse_env(boxes[1001]["env"]), {
+            "RECIPIENTS": "Nexus=bafy", "HOSTED_CHAINS": "", "SELL": "--max-chains 4", "SELLER_KEY": KEYS[0]})
         for secret in [*KEYS, "never shown"]:
             self.assertNotIn(secret, out)
 
@@ -74,7 +77,7 @@ class Watchdog(unittest.TestCase):
         _, boxes = self.run_it(**self.SELL)
         self.assertEqual(sorted(boxes), [1, 2, 4, 9, 1001])
         self.assertEqual(boxes[1001]["label"], "nexus-miner-s3")
-        self.assertIn(f"SELLER_KEY={KEYS[2]}", boxes[1001]["env"])
+        self.assertEqual(parse_env(boxes[1001]["env"])["SELLER_KEY"], KEYS[2])
 
     def test_too_few_keys_changes_nothing(self):
         self.boxes((1, "nexus-miner-s1", "exited"))
