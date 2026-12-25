@@ -12,6 +12,10 @@
 #               given one, for the next box to serve under. Unset, Hearth
 #               makes one, which goes with $DATA_DIR. The host of a rented box
 #               can read it: it should hold only what the seller earns.
+#   PUBLIC_URL, TUNNEL_TOKEN  its own https address, and the token of the
+#               Cloudflare tunnel that serves it (`cloudflared tunnel token`).
+#               Unset, Hearth opens a quick tunnel, which Cloudflare limits per
+#               internet address: boxes that share one can be refused.
 set -u
 [ -n "${SELL:-}" ] || exit 0
 HEARTH="${HEARTH:-/usr/local/lib/node_modules/@hearthnet/hearth}"
@@ -27,6 +31,11 @@ rm -f out
 
 [ -z "${SELLER_KEY:-}" ] || node /usr/local/lib/seller-key.mjs "$HEARTH" || exit 1
 unset SELLER_KEY
+if [ -n "${PUBLIC_URL:-}" ]; then
+    (umask 077; printf '%s\n' "${TUNNEL_TOKEN:-}" > "$HOME/tunnel.token")
+    SELL="$SELL --public-url $PUBLIC_URL --tunnel-token-file $HOME/tunnel.token"
+fi
+unset TUNNEL_TOKEN
 
 child="" stopping=""
 trap 'stopping=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT

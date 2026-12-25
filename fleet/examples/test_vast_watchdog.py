@@ -85,6 +85,20 @@ class Watchdog(unittest.TestCase):
             _, boxes = self.run_it(code=1, FLEET_SELL="--max-chains 4", FLEET_SELLER_KEYS=keys)
             self.assertEqual(sorted(boxes), [1])
 
+    def test_a_replacement_takes_the_address_of_the_box_it_replaces(self):
+        tunnels = [f"https://host{n}.example.org token{n}" for n in range(1, 5)]
+        self.boxes(*[(i, f"nexus-miner-s{i}", "exited" if i == 3 else "running") for i in range(1, 5)])
+        out, boxes = self.run_it(**self.SELL, FLEET_TUNNELS="\n".join(tunnels), GITHUB_ACTIONS="true")
+        env = parse_env(boxes[1001]["env"])
+        self.assertEqual((env["PUBLIC_URL"], env["TUNNEL_TOKEN"], env["SELLER_KEY"]), ("https://host3.example.org", "token3", KEYS[2]))
+        self.assertIn("::add-mask::token3", out)
+
+    def test_an_address_for_each_seller_or_none(self):
+        self.boxes((1, "nexus-miner-s1", "exited"))
+        for tunnels in [["https://a.example t1"] * 4, [f"https://h{n}.example t{n}" for n in range(3)], [f"http://h{n}.example t{n}" for n in range(4)], [f"https://h{n}.example" for n in range(4)]]:
+            _, boxes = self.run_it(code=1, **self.SELL, FLEET_TUNNELS="\n".join(tunnels))
+            self.assertEqual(sorted(boxes), [1])
+
 
 if __name__ == "__main__":
     unittest.main()
