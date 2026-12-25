@@ -141,7 +141,10 @@ function Start-LatticeMining {
             Invoke-WebRequest $download -OutFile $archive -UseBasicParsing
             Invoke-WebRequest "$download.sha256" -OutFile "$archive.sha256" -UseBasicParsing
             $expected = ((Get-Content "$archive.sha256" -Raw).Trim() -split '\s+')[0]
-            if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw "The download does not match its checksum: $archive" }
+            # Not Get-FileHash: Windows PowerShell started from PowerShell 7 does
+            # not find it.
+            $sha256 = [Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($archive))
+            if ([BitConverter]::ToString($sha256).Replace('-', '') -ne $expected) { throw "The download does not match its checksum: $archive" }
             New-Item -ItemType Directory -Force $Bin | Out-Null
             & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $Bin --strip-components 2 "$name/bin"
             if ($LASTEXITCODE -ne 0) { throw "Could not unpack $archive" }
