@@ -1,0 +1,87 @@
+"""The watchdog against a stand-in `vastai`: which boxes it rents, and which
+seller key each gets. Run: python3 -m unittest fleet/examples/test_vast_watchdog.py"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).parent
+KEYS = [str(n) * 64 for n in range(1, 5)]
+FAKE = """#!{python}
+import json, os, sys
+state = os.environ["STATE"]
+s = json.load(open(state))
+a = sys.argv[1:]
+if a[:2] == ["show", "instances"]:
+    print(json.dumps(s["boxes"]))
+elif a[:2] == ["search", "offers"]:
+    print(json.dumps([{{"id": n, "dph_total": 0.04, "total_flops": 12, "compute_cap": 610}} for n in range(100, 110)]))
+elif a[:2] == ["create", "instance"]:
+    s["next"] += 1
+    s["boxes"].append({{"id": s["next"], "label": a[a.index("--label") + 1], "actual_status": "running", "env": a[a.index("--env") + 1]}})
+    print(json.dumps({{"new_contract": s["next"], "instance_api_key": "never shown"}}))
+elif a[:2] == ["destroy", "instance"]:
+    s["boxes"] = [b for b in s["boxes"] if str(b["id"]) != a[2]]
+    print("destroying instance " + a[2])
+json.dump(s, open(state, "w"))
+"""
+
+
+class Watchdog(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.state = pathlib.Path(self.dir.name, "state.json")
+        self.cli = pathlib.Path(self.dir.name, "vastai")
+        self.cli.write_text(FAKE.format(python=sys.executable))
+        self.cli.chmod(0o755)
+
+    def boxes(self, *boxes):
+        self.state.write_text(json.dumps({"next": 1000, "boxes": [
+            {"id": i, "label": label, "actual_status": status} for i, label, status in boxes]}))
+
+    def run_it(self, code=0, **env):
+        r = subprocess.run([sys.executable, HERE / "vast-watchdog.py"], capture_output=True, text=True, env={
+            **os.environ, "VASTAI_BIN": str(self.cli), "STATE": str(self.state), "FLEET_RECIPIENTS": "Nexus=bafy",
+            "FLEET_DESIRED": "4", **env})
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r.stdout, {b["id"]: b for b in json.loads(self.state.read_text())["boxes"]}
+
+    SELL = {"FLEET_SELL": "--max-chains 4", "FLEET_SELLER_KEYS": "\n".join(KEYS)}
+
+    def test_sells_nothing_unless_told(self):
+        self.boxes()
+        _, boxes = self.run_it()
+        self.assertEqual([b["label"] for b in boxes.values()], ["nexus-miner"] * 4)
+        self.assertFalse(any("SELL" in b["env"] for b in boxes.values()))
+
+    def test_boxes_without_a_seller_are_left_until_replaced(self):
+        self.boxes(*[(i, "nexus-miner", "running") for i in range(1, 5)])
+        self.assertEqual(sorted(self.run_it(**self.SELL)[1]), [1, 2, 3, 4])
+        out, boxes = self.run_it(FLEET_REPLACE="2", **self.SELL)
+        self.assertEqual(sorted(boxes), [1, 3, 4, 1001])
+        self.assertEqual(boxes[1001]["label"], "nexus-miner-s1")
+        self.assertIn(f"SELLER_KEY={KEYS[0]}", boxes[1001]["env"])
+        self.assertIn("'SELL=--max-chains 4'", boxes[1001]["env"])
+        for secret in [*KEYS, "never shown"]:
+            self.assertNotIn(secret, out)
+
+    def test_a_dead_seller_s_key_goes_to_the_box_rented_in_its_place(self):
+        self.boxes(*[(i, f"nexus-miner-s{i}", "exited" if i == 3 else "running") for i in range(1, 5)], (9, "someone-else", "exited"))
+        _, boxes = self.run_it(**self.SELL)
+        self.assertEqual(sorted(boxes), [1, 2, 4, 9, 1001])
+        self.assertEqual(boxes[1001]["label"], "nexus-miner-s3")
+        self.assertIn(f"SELLER_KEY={KEYS[2]}", boxes[1001]["env"])
+
+    def test_too_few_keys_changes_nothing(self):
+        self.boxes((1, "nexus-miner-s1", "exited"))
+        for keys in ["", "\n".join(KEYS[:3]), " ".join([KEYS[0]] * 4), " ".join(KEYS[:3] + ["xyz"])]:
+            _, boxes = self.run_it(code=1, FLEET_SELL="--max-chains 4", FLEET_SELLER_KEYS=keys)
+            self.assertEqual(sorted(boxes), [1])
+
+
+if __name__ == "__main__":
+    unittest.main()

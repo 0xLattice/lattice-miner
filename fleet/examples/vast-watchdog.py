@@ -43,6 +43,12 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
   FLEET_REPLACE        instance ids to destroy and rent again, as if dead: to move a
                        box to a new image, which a running box never pulls
                        (default none; ids without FLEET_LABEL are never touched)
+  FLEET_SELL           the image's SELL: flags of `hearth sell`, to sell hosting on the
+                       Hearth market beside the miner           (default empty: sell nothing)
+  FLEET_SELLER_KEYS    REQUIRED with FLEET_SELL: a private key (64 hex digits) for each
+                       box of FLEET_DESIRED. A box labelled <FLEET_LABEL>-s2 sells with
+                       the second; the box rented in its place takes that label and key,
+                       so no offer is left with nobody behind it
   VASTAI_BIN           vastai CLI path                     (default vastai)
 """
 import datetime
@@ -62,6 +68,8 @@ ONSTART = os.environ.get("FLEET_ONSTART", "/usr/local/bin/gpu-entrypoint")
 DISK = os.environ.get("FLEET_DISK", "32")
 RECIPIENTS = os.environ.get("FLEET_RECIPIENTS", "").strip()
 REPLACE = set(os.environ.get("FLEET_REPLACE", "").replace(",", " ").split())
+SELL = os.environ.get("FLEET_SELL", "").strip()
+SELLER_KEYS = os.environ.get("FLEET_SELLER_KEYS", "").split()
 HOSTED_CHAINS = os.environ.get("FLEET_HOSTED_CHAINS", "").strip()
 # GPU-model-AGNOSTIC by design: the miner runs on any CUDA GPU, so any model
 # qualifies. cuda_vers>=12.6 = the host driver can run the image's
@@ -145,6 +153,16 @@ def is_dead(inst):
     return True
 
 
+def seller_of(inst):
+    """Which of SELLER_KEYS (from 1) the box sells with, by its label; None when none."""
+    m = re.fullmatch(re.escape(LABEL) + r"-s([1-9]\d*)", inst.get("label") or "")
+    return int(m[1]) if m else None
+
+
+def ours(inst):
+    return inst.get("label") == LABEL or seller_of(inst) is not None
+
+
 def fleet_instances():
     out, ok = vast(["show", "instances", "--raw"])
     if not ok:
@@ -154,7 +172,7 @@ def fleet_instances():
     except json.JSONDecodeError:
         print("  ! could not parse instances JSON")
         return None
-    return [i for i in allinst if i.get("label") == LABEL]
+    return [i for i in allinst if ours(i)]
 
 
 def status_of(inst):
@@ -171,10 +189,11 @@ def hash_rate(offer):
     return (offer.get("total_flops") or 0) * per_tflop
 
 
-def rent_replacement(exclude=()):
+def rent_replacement(exclude=(), seller=None):
     """Rent the matching offer with the most hashes per dollar, not in `exclude`. Returns the offer id on
     success, else None. `exclude` lets a multi-rent cycle skip offers it already took,
-    so renting need>1 doesn't retarget the same single best offer every time."""
+    so renting need>1 doesn't retarget the same single best offer every time. `seller`
+    is which of SELLER_KEYS it sells hosting with; None sells none."""
     if not RECIPIENTS:
         # The entrypoint exits without it, leaving a billed box that never mines.
         print("  ! FLEET_RECIPIENTS is not set: not renting")
@@ -200,12 +219,14 @@ def rent_replacement(exclude=()):
     if DRY_RUN:
         print("  -> dry run: not rented")
         return o["id"]
+    env = {"RECIPIENTS": RECIPIENTS, "HOSTED_CHAINS": HOSTED_CHAINS}
+    if seller:
+        env |= {"SELL": SELL, "SELLER_KEY": SELLER_KEYS[seller - 1]}
     out, ok = vast([
         "create", "instance", str(o["id"]),
         "--image", IMAGE, "--disk", DISK,
-        "--env", f"-e {shlex.quote('RECIPIENTS=' + RECIPIENTS)} "
-                 f"-e {shlex.quote('HOSTED_CHAINS=' + HOSTED_CHAINS)}",
-        "--onstart-cmd", ONSTART, "--label", LABEL, "--raw",
+        "--env", " ".join(f"-e {shlex.quote(f'{k}={v}')}" for k, v in env.items()),
+        "--onstart-cmd", ONSTART, "--label", f"{LABEL}-s{seller}" if seller else LABEL, "--raw",
     ])
     # Vast's answer names the new box (`new_contract`) and carries that box's
     # own API key: never print it. A box is made when a contract is named,
@@ -216,7 +237,7 @@ def rent_replacement(exclude=()):
         answer = {}
     contract = answer.get("new_contract") if isinstance(answer, dict) else None
     if contract:
-        print(f"  -> rented: instance {contract}")
+        print(f"  -> rented: instance {contract}" + (f", seller {seller}" if seller else ""))
         return o["id"]
     why = {k: answer.get(k) for k in ("error", "msg") if isinstance(answer, dict) and answer.get(k)}
     print(f"  -> rent failed: {why or 'no instance named in the answer'}")
@@ -234,6 +255,14 @@ def ping_heartbeat():
 
 
 def main():
+    # GitHub hides a secret in its logs whole, or line by line: hide each key.
+    for k in SELLER_KEYS:
+        if os.environ.get("GITHUB_ACTIONS"):
+            print(f"::add-mask::{k}")
+    if SELL and not (len(set(SELLER_KEYS)) == len(SELLER_KEYS) >= DESIRED
+                     and all(re.fullmatch(r"[0-9a-f]{64}", k) for k in SELLER_KEYS)):
+        print(f"FLEET_SELL needs FLEET_SELLER_KEYS: {DESIRED} different private keys, 64 hex digits each")
+        return 1
     inst = fleet_instances()
     if inst is None:
         print("vast API unavailable — skipping this cycle (no changes)")
@@ -255,14 +284,14 @@ def main():
     if DRY_RUN:
         out, ok = vast(["show", "instances", "--raw"])
         if ok:
-            others = [i for i in json.loads(out) if i.get("label") != LABEL]
+            others = [i for i in json.loads(out) if not ours(i)]
             print(f"instances without the label, never touched: {len(others)}")
     print(f"label={LABEL}: running={len(running)} kept(incl. booting)={len(kept)} "
           f"dead={len(dead)} replaced={len(replaced)} desired={DESIRED}")
 
     if DRY_RUN:
         for i in inst:
-            print(f"  instance {i['id']} {i.get('gpu_name')} status={status_of(i)} ${i.get('dph_total')}/hr "
+            print(f"  instance {i['id']} {i.get('gpu_name')} {i.get('label')} status={status_of(i)} ${i.get('dph_total')}/hr "
                   f"gpu={i.get('gpu_util')}% {i.get('gpu_temp')}C cpu={i.get('cpu_util')}")
             # Its bring-up (the GPU's speed among it), then its last lines.
             out, ok = vast(["logs", str(i["id"]), "--tail", "2000"])
@@ -271,8 +300,9 @@ def main():
             # The miner's own lines (blocks submitted, refused, failed), which
             # the node's chatter would push out of the last few lines.
             miner = [line for line in lines if line.startswith("lattice-miner: ")]
-            last = [line for line in lines[-10:] if line not in miner]
-            for line in boot[:6] + ["…"] + miner[-15:] + ["…"] + last if boot else lines[-25:]:
+            hearth = [line for line in lines if line.startswith("hearth: ")]
+            last = [line for line in lines[-10:] if line not in miner and line not in hearth]
+            for line in boot[:6] + ["…"] + miner[-15:] + ["…"] + hearth[-25:] + ["…"] + last if boot or hearth else lines[-25:]:
                 print(f"    | {line}")
 
     failed = False
@@ -297,8 +327,10 @@ def main():
     if need:
         print(f"  need {need} more to reach desired={DESIRED}")
         tried = set()
-        for _ in range(need):
-            oid = rent_replacement(exclude=tried)
+        # The seller keys no box has: two boxes with one would sign over each other.
+        free = [n for n in range(1, len(SELLER_KEYS) + 1) if n not in map(seller_of, kept)] if SELL else []
+        for n in range(need):
+            oid = rent_replacement(exclude=tried, seller=free[n] if SELL else None)
             if oid is None:
                 break  # no offer available / create failed — retry next cycle
             tried.add(oid)
