@@ -49,6 +49,9 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
                        box of FLEET_DESIRED. A box labelled <FLEET_LABEL>-s2 sells with
                        the second; the box rented in its place takes that label and key,
                        so no offer is left with nobody behind it
+  FLEET_TUNNELS        each seller's own address: a line "<https url> <Cloudflare tunnel
+                       token>" for each of FLEET_SELLER_KEYS, in order (default: a quick
+                       tunnel each, which Cloudflare limits per internet address)
   VASTAI_BIN           vastai CLI path                     (default vastai)
 """
 import datetime
@@ -70,6 +73,7 @@ RECIPIENTS = os.environ.get("FLEET_RECIPIENTS", "").strip()
 REPLACE = set(os.environ.get("FLEET_REPLACE", "").replace(",", " ").split())
 SELL = os.environ.get("FLEET_SELL", "").strip()
 SELLER_KEYS = os.environ.get("FLEET_SELLER_KEYS", "").split()
+TUNNELS = [line.split() for line in os.environ.get("FLEET_TUNNELS", "").splitlines() if line.strip()]
 HOSTED_CHAINS = os.environ.get("FLEET_HOSTED_CHAINS", "").strip()
 # GPU-model-AGNOSTIC by design: the miner runs on any CUDA GPU, so any model
 # qualifies. cuda_vers>=12.6 = the host driver can run the image's
@@ -222,6 +226,8 @@ def rent_replacement(exclude=(), seller=None):
     env = {"RECIPIENTS": RECIPIENTS, "HOSTED_CHAINS": HOSTED_CHAINS}
     if seller:
         env |= {"SELL": SELL, "SELLER_KEY": SELLER_KEYS[seller - 1]}
+        if TUNNELS:
+            env["PUBLIC_URL"], env["TUNNEL_TOKEN"] = TUNNELS[seller - 1]
     out, ok = vast([
         "create", "instance", str(o["id"]),
         "--image", IMAGE, "--disk", DISK,
@@ -257,12 +263,18 @@ def ping_heartbeat():
 
 def main():
     # GitHub hides a secret in its logs whole, or line by line: hide each key.
-    for k in SELLER_KEYS:
+    for k in SELLER_KEYS + [t[-1] for t in TUNNELS]:
         if os.environ.get("GITHUB_ACTIONS"):
             print(f"::add-mask::{k}")
     if SELL and not (len(set(SELLER_KEYS)) == len(SELLER_KEYS) >= DESIRED
                      and all(re.fullmatch(r"[0-9a-f]{64}", k) for k in SELLER_KEYS)):
         print(f"FLEET_SELL needs FLEET_SELLER_KEYS: {DESIRED} different private keys, 64 hex digits each")
+        return 1
+    # Two boxes on one tunnel would each get half of the other's visitors.
+    if SELL and TUNNELS and not (len(TUNNELS) == len(SELLER_KEYS)
+                                 and all(len(t) == 2 and t[0].startswith("https://") for t in TUNNELS)
+                                 and all(len({t[i] for t in TUNNELS}) == len(TUNNELS) for i in (0, 1))):
+        print("FLEET_TUNNELS needs a line for each of FLEET_SELLER_KEYS: a different https address and tunnel token")
         return 1
     inst = fleet_instances()
     if inst is None:

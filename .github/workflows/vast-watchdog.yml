@@ -54,6 +54,7 @@ jobs:
           FLEET_HOSTED_CHAINS: ${{ vars.FLEET_HOSTED_CHAINS }}
           FLEET_SELL: ${{ vars.FLEET_SELL }}
           FLEET_SELLER_KEYS: ${{ secrets.FLEET_SELLER_KEYS }}
+          FLEET_TUNNELS: ${{ secrets.FLEET_TUNNELS }}
           FLEET_MAX_DPH: ${{ vars.FLEET_MAX_DPH }}
           FLEET_MIN_VALUE: ${{ vars.FLEET_MIN_VALUE }}
           FLEET_QUERY: ${{ vars.FLEET_QUERY }}

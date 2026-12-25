@@ -161,7 +161,7 @@ if [ -n "${SELL:-}" ]; then
     node /usr/local/lib/gpu-apps.mjs "$ROOT" "$ROOT/miner.json" "$ROOT/seller/.hearth/node" &
     apps_pid=$!
 fi
-unset SELLER_KEY
+unset SELLER_KEY TUNNEL_TOKEN
 
 while kill -0 "$node_pid" 2>/dev/null && kill -0 "$miner_pid" 2>/dev/null; do
     sleep 5

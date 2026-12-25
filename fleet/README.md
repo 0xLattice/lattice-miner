@@ -78,6 +78,12 @@ and gives a replacement the key of the box it replaces. The coin and the offer
 carry on; the chains a lost box hosted do not come back with it unless other
 hosts still serve them.
 
+Each box is reached through a Cloudflare quick tunnel, which Cloudflare limits
+per internet address: boxes of one provider can share an address and be
+refused. `FLEET_TUNNELS` (a secret, a line `<https url> <tunnel token>` for each
+seller key, in order) gives each its own tunnel on your domain at Cloudflare,
+at an address that stays when the box is replaced.
+
 ## Observability (any of the above)
 
 Ephemeral, NAT'd boxes can't be pull-scraped, so use a **push/heartbeat** model:
