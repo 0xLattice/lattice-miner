@@ -7,7 +7,7 @@ once more, on what the first run left.
 
 It joins the real network, searching on the processor.
 """
-import ctypes, os, pathlib, subprocess, sys, tempfile, time
+import os, pathlib, subprocess, sys, tempfile, time
 
 RELEASED = "irm https://github.com/0xLattice/lattice-miner/releases/latest/download/mine.ps1 | iex"
 script = str(pathlib.Path(__file__).parent / "mine.ps1")
@@ -17,8 +17,17 @@ command = (["-File", script, "-Cpu", "-Bin", sys.argv[1]] if len(sys.argv) > 1
 home = pathlib.Path(tempfile.mkdtemp()) / "Ada Lóvelace"
 home.mkdir()
 sys.stdout.reconfigure(encoding="utf-8")
+# Ctrl-C to every process in the console of the process it is given, as the key
+# would send it. Run as a process of its own: joining a console changes the
+# process that does.
+CTRL_C = """
+import ctypes, sys
 kernel = ctypes.windll.kernel32
 kernel.FreeConsole()
+assert kernel.AttachConsole(int(sys.argv[1])), kernel.GetLastError()
+kernel.SetConsoleCtrlHandler(None, True)
+assert kernel.GenerateConsoleCtrlEvent(0, 0), kernel.GetLastError()
+"""
 
 
 def run(name):
@@ -45,17 +54,11 @@ def run(name):
         time.sleep(1)
     time.sleep(20)  # a template fetched, the worker searching it
 
-    # Ctrl-C, to every process in that console, as the key would send it.
-    assert kernel.AttachConsole(shell.pid), ctypes.GetLastError()
-    kernel.SetConsoleCtrlHandler(None, True)
-    assert kernel.GenerateConsoleCtrlEvent(0, 0), ctypes.GetLastError()
+    subprocess.run([sys.executable, "-c", CTRL_C, str(shell.pid)], check=True)
     try:
         shell.wait(120)
     finally:
         said = text()
-        kernel.FreeConsole()
-        # Or the next run's processes are started deaf to Ctrl-C.
-        kernel.SetConsoleCtrlHandler(None, False)
     assert "NOT MINING" not in said, "the node gave no template"
     assert "worker 0 failed" not in said, "the worker did not outlive Ctrl-C"
     assert "mining stopped" in said, "the miner did not stop in its own time"
