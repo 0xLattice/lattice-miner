@@ -9,6 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: pip install --quiet vastai
       - run: python3 -m unittest fleet/examples/test_vast_watchdog.py -v
 
   image:

@@ -225,7 +225,8 @@ def rent_replacement(exclude=(), seller=None):
     out, ok = vast([
         "create", "instance", str(o["id"]),
         "--image", IMAGE, "--disk", DISK,
-        "--env", " ".join(f"-e {shlex.quote(f'{k}={v}')}" for k, v in env.items()),
+        # Quoted after the name: the CLI's own parser takes a quote before it as part of the name.
+        "--env", " ".join(f"-e {k}={shlex.quote(v)}" for k, v in env.items()),
         "--onstart-cmd", ONSTART, "--label", f"{LABEL}-s{seller}" if seller else LABEL, "--raw",
     ])
     # Vast's answer names the new box (`new_contract`) and carries that box's
