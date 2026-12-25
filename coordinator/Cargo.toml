@@ -1,6 +1,6 @@
 [package]
 name = "lattice-miner"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Lattice mining coordinator: templates, nonce ranges, workers and submission against a node"
 license = "MIT"

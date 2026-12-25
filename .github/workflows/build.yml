@@ -84,6 +84,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --features opencl
       - run: cargo test --release --features opencl
+      - run: cargo test --release --locked -p lattice-miner -p lattice-miner-core
       - name: The CPU search runs, and a machine with no OpenCL fails the assignment
         shell: bash
         run: |

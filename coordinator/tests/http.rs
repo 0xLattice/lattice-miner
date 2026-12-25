@@ -159,10 +159,16 @@ async fn replies(statuses: Vec<u16>) -> (String, Arc<Mutex<Vec<String>>>) {
                 s.read_exact(&mut byte).await.unwrap();
                 head.push(byte[0]);
             }
-            requests
-                .lock()
-                .unwrap()
-                .push(String::from_utf8(head).unwrap());
+            let head = String::from_utf8(head).unwrap();
+            // Windows resets a connection closed with some of it unread.
+            let length = head.lines().find_map(|line| {
+                let line = line.to_lowercase();
+                line.strip_prefix("content-length:")?.trim().parse().ok()
+            });
+            s.read_exact(&mut vec![0; length.unwrap_or(0)])
+                .await
+                .unwrap();
+            requests.lock().unwrap().push(head);
             let body = r#"{"accepted":false,"disposition":"childOnly"}"#;
             let reply = format!(
                 "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
