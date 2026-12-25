@@ -26,6 +26,7 @@
 #   WORKERS        GPU worker processes (default 1; one drives the whole GPU)
 #   BATCH_SIZE     nonce span per coordinator round (default 2_000_000_000)
 #   MINER_BACKEND  cuda|opencl|cpu for the worker (default cuda)
+#   SELL, SELLER_KEY  sell hosting on the Hearth market too (see seller.sh)
 set -eu
 
 ROOT="${DATA_DIR:-/data}"
@@ -108,8 +109,9 @@ awk -v t0="$t0" -v t1="$t1" -v t2="$t2" -v b="$LATTICE_MINER_BACKEND" 'BEGIN {
 lattice up --root "$ROOT" &
 node_pid=$!
 miner_pid=""
+seller_pid=""
 stopping=""
-trap 'stopping=1; kill -TERM "$node_pid" $miner_pid 2>/dev/null' TERM INT
+trap 'stopping=1; kill -TERM "$node_pid" $miner_pid $seller_pid 2>/dev/null' TERM INT
 
 # Synced means CAUGHT UP TO THE NETWORK, not locally stable: a just-booted
 # node sits at height 0 with connected peers for longer than any local
@@ -145,6 +147,14 @@ miner_pid=$!
 # output, which a host shows (vastai logs) where the file inside is out of reach.
 tail -c +"$start" -F --pid="$miner_pid" "$ROOT/mining.log" 2>/dev/null | sed -u 's/^/lattice-miner: /' &
 
+# Started after the miner's node, whose ports its own then avoids. Whatever
+# becomes of it, the miner goes on.
+if [ -n "${SELL:-}" ]; then
+    DATA_DIR="$ROOT" seller &
+    seller_pid=$!
+fi
+unset SELLER_KEY
+
 while kill -0 "$node_pid" 2>/dev/null && kill -0 "$miner_pid" 2>/dev/null; do
     sleep 5
 done
@@ -160,7 +170,8 @@ else
     wait "$node_pid" || status=$?
     echo "the node exited (status $status); stopping lattice-miner." >&2
 fi
-kill -TERM "$node_pid" "$miner_pid" 2>/dev/null || true
+kill -TERM "$node_pid" "$miner_pid" $seller_pid 2>/dev/null || true
 wait "$node_pid" 2>/dev/null || true
 wait "$miner_pid" 2>/dev/null || true
+[ -z "$seller_pid" ] || wait "$seller_pid" 2>/dev/null || true
 exit "$status"

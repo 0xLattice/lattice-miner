@@ -18,6 +18,10 @@ RUN cargo build --release --locked -p lattice-miner -p lattice-miner-gpu --featu
 # ── The Lattice node (already built, static-swift-stdlib) ─────────────────────
 FROM ghcr.io/0xlattice/lattice-node:7.0.1@sha256:699cf660e56d474db82a89ad2849dc673df5c02e047759e088107478cd9393ff AS node
 
+# ── Hearth, which sells hosting beside the miner where SELL is set ────────────
+FROM node:22-bookworm-slim AS hearth
+RUN npm install --global --omit=dev @hearthnet/hearth@4.0.1
+
 # ── Stage 2: the self-contained GPU miner ─────────────────────────────────────
 # RUNTIME base (not devel): the only CUDA piece needed at run time is libnvrtc (cudarc
 # NVRTC-compiles the kernel); libcuda.so.1 is injected from the host driver by the NVIDIA
@@ -38,6 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libjavascriptcoregtk-4.1-0 \
     libsqlite3-0 \
     libxml2 \
+    procps \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=node /usr/local/bin/lattice-node            /usr/local/bin/lattice-node
@@ -45,8 +50,12 @@ COPY --from=node /usr/local/bin/lattice                 /usr/local/bin/lattice
 # The miner: rounds, recipients per chain from RECIPIENTS, and the worker below.
 COPY --from=worker /src/target/release/lattice-miner     /usr/local/bin/lattice-miner
 COPY --from=worker /src/target/release/lattice-miner-gpu /usr/local/bin/lattice-miner-gpu
+COPY --from=hearth /usr/local/bin/node                   /usr/local/bin/node
+COPY --from=hearth /usr/local/lib/node_modules/@hearthnet /usr/local/lib/node_modules/@hearthnet
+COPY deploy/seller-key.mjs /usr/local/lib/seller-key.mjs
+COPY deploy/seller.sh /usr/local/bin/seller
 COPY deploy/gpu-entrypoint.sh /usr/local/bin/gpu-entrypoint
-RUN chmod +x /usr/local/bin/gpu-entrypoint
+RUN chmod +x /usr/local/bin/gpu-entrypoint /usr/local/bin/seller
 
 VOLUME /data
 ENTRYPOINT ["/usr/local/bin/gpu-entrypoint"]
