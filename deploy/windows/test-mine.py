@@ -5,15 +5,19 @@ of its own, until it mines Nexus through the node it set up, then Ctrl-C.
 
 It joins the real network, searching on the processor.
 """
-import ctypes, pathlib, subprocess, sys, tempfile, time
+import ctypes, os, pathlib, subprocess, sys, tempfile, time
 
 here = pathlib.Path(__file__).parent
-log = pathlib.Path(tempfile.mkdtemp()) / "mine.log"
+# A user name with a space in it puts one in every path the script uses.
+home = pathlib.Path(tempfile.mkdtemp()) / "Ada Lovelace"
+home.mkdir()
+log = home / "mine.log"
 with log.open("wb") as out:
     shell = subprocess.Popen(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
          str(here / "mine.ps1"), "-Cpu", "-Bin", sys.argv[1]],
-        stdout=out, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        stdout=out, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_CONSOLE,
+        env={**os.environ, "LOCALAPPDATA": str(home)})
 
 shown = 0
 def text():

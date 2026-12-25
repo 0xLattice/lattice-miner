@@ -172,15 +172,18 @@ function Start-LatticeMining {
             Write-Host "Starting the node in $Distro (its log: $(Join-Path $root 'log\node.log'))"
             # A console of its own, so that Ctrl-C here stops the miner first.
             # WSL keeps the distribution up for as long as this runs.
-            $node = Start-Process wsl.exe -ArgumentList "-d `"$Distro`" --exec bash `"$nodeScriptPath`" up" -WindowStyle Hidden -PassThru
+            # wsl.exe does not take quotes off a distribution's name.
+            $quoted = if ($nodeScriptPath -match '\s') { "`"$nodeScriptPath`"" } else { $nodeScriptPath }
+            $node = Start-Process wsl.exe -ArgumentList "-d $Distro --exec bash $quoted up" -WindowStyle Hidden -PassThru
+            $null = $node.Handle  # or its exit code is lost
         }
 
         # -- Mine only once caught up: before that, blocks extend a fork. -----
         $said = $null
         while ($true) {
             if ($node -and $node.HasExited) {
-                Get-Content (Join-Path $root 'log\node.log') -Tail 20 | Out-Host
-                throw 'The node stopped (the end of its log is above).'
+                Get-Content (Join-Path $root 'log\node.log') -Tail 20 -ErrorAction SilentlyContinue | Out-Host
+                throw "The node stopped with status $($node.ExitCode) (the end of its log, if it wrote one, is above)."
             }
             $network = $null
             foreach ($reference in 'iad', 'ams', 'sjc') {
