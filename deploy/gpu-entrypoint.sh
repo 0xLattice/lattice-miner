@@ -98,6 +98,7 @@ speed() {
 t0="$(date +%s.%N)"; speed 1
 t1="$(date +%s.%N)"; speed 20000000000
 t2="$(date +%s.%N)"
+gpu_rate="$(awk -v t0="$t0" -v t1="$t1" -v t2="$t2" 'BEGIN { printf "%.0f", 2e10 / ((t2 - t1) - (t1 - t0)) }')"
 awk -v t0="$t0" -v t1="$t1" -v t2="$t2" -v b="$LATTICE_MINER_BACKEND" 'BEGIN {
     printf "mining bring-up: %s worker, %.2f GH/s (2e10 nonces in %.1f s, after %.1f s setting up).\n",
         b, 20 / ((t2 - t1) - (t1 - t0)), t2 - t1, t1 - t0 }'
@@ -110,8 +111,9 @@ lattice up --root "$ROOT" &
 node_pid=$!
 miner_pid=""
 seller_pid=""
+apps_pid=""
 stopping=""
-trap 'stopping=1; kill -TERM "$node_pid" $miner_pid $seller_pid 2>/dev/null' TERM INT
+trap 'stopping=1; kill -TERM "$node_pid" $miner_pid $seller_pid $apps_pid 2>/dev/null' TERM INT
 
 # Synced means CAUGHT UP TO THE NETWORK, not locally stable: a just-booted
 # node sits at height 0 with connected peers for longer than any local
@@ -150,8 +152,14 @@ tail -c +"$start" -F --pid="$miner_pid" "$ROOT/mining.log" 2>/dev/null | sed -u 
 # Started after the miner's node, whose ports its own then avoids. Whatever
 # becomes of it, the miner goes on.
 if [ -n "${SELL:-}" ]; then
+    # Each app gets every hash the GPU makes, so that is what is promised: 80%
+    # of it, as Hearth promises of a processor's, for blocks come at random.
+    case " $SELL " in *" --hashrate "*) ;; *) SELL="$SELL --hashrate $(awk -v r="$gpu_rate" 'BEGIN { printf "%.0f", r * 0.8 }')" ;; esac
+    export SELL
     DATA_DIR="$ROOT" seller &
     seller_pid=$!
+    node /usr/local/lib/gpu-apps.mjs "$ROOT" "$ROOT/miner.json" "$ROOT/seller/.hearth/node" &
+    apps_pid=$!
 fi
 unset SELLER_KEY
 
@@ -170,7 +178,7 @@ else
     wait "$node_pid" || status=$?
     echo "the node exited (status $status); stopping lattice-miner." >&2
 fi
-kill -TERM "$node_pid" "$miner_pid" $seller_pid 2>/dev/null || true
+kill -TERM "$node_pid" "$miner_pid" $seller_pid $apps_pid 2>/dev/null || true
 wait "$node_pid" 2>/dev/null || true
 wait "$miner_pid" 2>/dev/null || true
 [ -z "$seller_pid" ] || wait "$seller_pid" 2>/dev/null || true
