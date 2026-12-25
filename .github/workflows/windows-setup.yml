@@ -2,7 +2,7 @@ name: windows setup
 
 # deploy/windows/mine.ps1 on a clean Windows with WSL: it installs the released
 # node there, catches up with the network, mines with the programs built here,
-# and stops on Ctrl-C.
+# and stops on Ctrl-C. Run by hand, it does so with the latest release instead.
 on:
   push:
     paths:
@@ -21,8 +21,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --locked -p lattice-miner -p lattice-miner-gpu --features lattice-miner-gpu/opencl
+        if: github.event_name != 'workflow_dispatch'
+      - if: github.event_name != 'workflow_dispatch'
+        run: cargo build --release --locked -p lattice-miner -p lattice-miner-gpu --features lattice-miner-gpu/opencl
       - uses: Vampire/setup-wsl@v7
         with:
           distribution: Ubuntu-24.04
-      - run: python deploy/windows/test-mine.py target/release
+      - name: A user of its own, as opening Ubuntu for the first time makes
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-24.04 -u root --exec useradd --create-home --shell /bin/bash ada
+          wsl --manage Ubuntu-24.04 --set-default-user ada
+          if ((wsl -d Ubuntu-24.04 --exec whoami) -ne 'ada') { throw 'the default user is not ada' }
+      - if: github.event_name != 'workflow_dispatch'
+        run: python deploy/windows/test-mine.py target/release
+      - if: github.event_name == 'workflow_dispatch'
+        run: python deploy/windows/test-mine.py

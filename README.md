@@ -31,7 +31,9 @@ Then [`mine.ps1`](deploy/windows/mine.ps1):
 4. measures the graphics card, starts the node, waits until it has caught up
    with the network, and mines Nexus.
 
-Ctrl-C stops the miner, once what it found is submitted, and then the node.
+Ctrl-C stops the miner, once what it found is submitted, and then the node, if
+the script started it (closing the window instead leaves the node running in its
+own, minimized one).
 Run the same line to mine again. The settings are `miner.json` in that
 folder (see below). Put the PC's sleep off: nothing is mined asleep.
 Antivirus software often flags any mining program; the source and the release
