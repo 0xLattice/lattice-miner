@@ -20,7 +20,7 @@ FROM ghcr.io/0xlattice/lattice-node:7.0.1@sha256:699cf660e56d474db82a89ad2849dc6
 
 # ── Hearth, which sells hosting beside the miner where SELL is set ────────────
 FROM node:22-bookworm-slim AS hearth
-RUN npm install --global --omit=dev @hearthnet/hearth@4.0.1
+RUN npm install --global --omit=dev @hearthnet/hearth@4.0.2
 
 # ── Stage 2: the self-contained GPU miner ─────────────────────────────────────
 # RUNTIME base (not devel): the only CUDA piece needed at run time is libnvrtc (cudarc
