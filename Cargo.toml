@@ -1,6 +1,6 @@
 [package]
 name = "lattice-miner-gpu"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "GPU proof-of-work miner for the Lattice network (Mining Worker Protocol)"
 license = "MIT OR Apache-2.0"

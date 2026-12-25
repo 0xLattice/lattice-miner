@@ -11,8 +11,9 @@ import os, pathlib, subprocess, sys, tempfile, time
 
 RELEASED = "irm https://github.com/0xLattice/lattice-miner/releases/latest/download/mine.ps1 | iex"
 script = str(pathlib.Path(__file__).parent / "mine.ps1")
-command = (["-File", script, "-Cpu", "-Bin", sys.argv[1]] if len(sys.argv) > 1
-           else ["-Command", RELEASED])
+# With a folder, its programs first, then the ones the script downloads.
+commands = ([["-File", script, "-Cpu", "-Bin", sys.argv[1]], ["-File", script, "-Cpu"]]
+            if len(sys.argv) > 1 else [["-Command", RELEASED]] * 2)
 # A user name puts its spaces and accents in every path the script uses.
 home = pathlib.Path(tempfile.mkdtemp()) / "Ada Lóvelace"
 home.mkdir()
@@ -30,7 +31,7 @@ assert kernel.GenerateConsoleCtrlEvent(0, 0), kernel.GetLastError()
 """
 
 
-def run(name):
+def run(name, command):
     """What the script said, from its start to its end by Ctrl-C."""
     log = home / f"{name}.log"
     with log.open("wb") as out:
@@ -67,7 +68,7 @@ def run(name):
     return said
 
 
-first, second = run("first"), run("second")
+first, second = run("first", commands[0]), run("second", commands[1])
 assert "Made a key" in first and "Made a key" not in second
 assert "Installing" in first and "Installing" not in second
 print("\nmine.ps1 set up, mined and stopped, twice")
