@@ -53,6 +53,7 @@ COPY --from=worker /src/target/release/lattice-miner-gpu /usr/local/bin/lattice-
 COPY --from=hearth /usr/local/bin/node                   /usr/local/bin/node
 COPY --from=hearth /usr/local/lib/node_modules/@hearthnet /usr/local/lib/node_modules/@hearthnet
 COPY deploy/seller-key.mjs /usr/local/lib/seller-key.mjs
+COPY deploy/gpu-apps.mjs /usr/local/lib/gpu-apps.mjs
 COPY deploy/seller.sh /usr/local/bin/seller
 COPY deploy/gpu-entrypoint.sh /usr/local/bin/gpu-entrypoint
 RUN chmod +x /usr/local/bin/gpu-entrypoint /usr/local/bin/seller
