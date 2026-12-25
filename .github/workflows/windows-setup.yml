@@ -30,7 +30,7 @@ jobs:
       - name: A user of its own, as opening Ubuntu for the first time makes
         shell: pwsh
         run: |
-          wsl -d Ubuntu-24.04 -u root --exec useradd --create-home --shell /bin/bash ada
+          wsl -d Ubuntu-24.04 -u root --exec /usr/sbin/useradd --create-home --shell /bin/bash ada
           wsl --manage Ubuntu-24.04 --set-default-user ada
           if ((wsl -d Ubuntu-24.04 --exec whoami) -ne 'ada') { throw 'the default user is not ada' }
       - if: github.event_name != 'workflow_dispatch'
