@@ -25,3 +25,5 @@ jobs:
           tags: miner:test
           cache-from: type=gha
       - run: deploy/test-seller.sh miner:test
+      # Two of the image's nodes: the apps the seller hosts are mined through the miner's.
+      - run: docker run --rm -v "$PWD/deploy:/test:ro" -e LATTICE=/usr/local/bin/lattice -e MINER=/usr/local/bin/lattice-miner --entrypoint node miner:test /test/test-gpu-apps.mjs

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Sells hosting on the Hearth market (https://hearthnet.io) beside the miner,
-# with this machine's processor and a node of its own under $DATA_DIR/seller:
-# the miner's node, the GPU and the Nexus rewards are as they would be without
-# it. The seller's own miner makes the market's and the leased chains' blocks.
+# with a node of its own under $DATA_DIR/seller. Its own miner, on this
+# machine's processor, makes the market's blocks and the leased chains'; the
+# GPU mines the leased chains too, beside Nexus (gpu-apps.mjs).
 #
 # Config (env):
 #   SELL        the flags of `hearth sell` ("--max-chains 4 …"); unset or

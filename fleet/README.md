@@ -67,8 +67,11 @@ secret** — a convenience, not the generic path. See the file header for config
 
 With `SELL` set (flags of `hearth sell`), a box also sells hosting on the
 [Hearth](https://hearthnet.io) market, with its processor and a node of its own
-([`deploy/seller.sh`](../deploy/seller.sh)); the GPU goes on mining Nexus as
-before. An offer outlives the box that made it, so each seller's key has to
+([`deploy/seller.sh`](../deploy/seller.sh)); the GPU goes on mining Nexus,
+and mines the leased apps with the same hashes
+([`deploy/gpu-apps.mjs`](../deploy/gpu-apps.mjs)), never the market. Unless
+`SELL` has a `--hashrate`, each app is promised 80% of the speed the GPU showed
+at boot. An offer outlives the box that made it, so each seller's key has to
 outlive the box too: give it as `SELLER_KEY`. The watchdog does both from
 `FLEET_SELL` (a variable) and `FLEET_SELLER_KEYS` (a secret, one key a box),
 and gives a replacement the key of the box it replaces. The coin and the offer
