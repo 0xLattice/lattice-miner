@@ -33,6 +33,9 @@ impl Drop for GroupGuard {
         );
     }
 }
+/// `CreateProcess`'s flag of that name.
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
 struct ReaderGuard<T>(tokio::task::JoinHandle<T>);
 impl<T> Drop for ReaderGuard<T> {
     fn drop(&mut self) {
@@ -162,6 +165,11 @@ impl StreamWorker for ProcessWorker {
                 use std::os::unix::process::CommandExt;
                 command.as_std_mut().process_group(0);
             }
+            // As the process group above: Ctrl-C reaches every process of a
+            // console but those started in a group of their own, and the
+            // worker must outlive it to finish its chunk and hand over its hits.
+            #[cfg(windows)]
+            command.creation_flags(CREATE_NEW_PROCESS_GROUP);
             let mut child = command.spawn()?;
             #[cfg(unix)]
             let _group = GroupGuard(child.id().expect("spawned PID") as i32);

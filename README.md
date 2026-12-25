@@ -10,6 +10,34 @@ mines lives here:
 | `.` (root) | `lattice-miner-gpu` | The worker: CPU, Metal, CUDA and OpenCL nonce search. |
 | [`core/`](core) | | The worker contract both sides share: target spelling, nonce ranges, the worker's result. |
 
+## Mine on Windows
+
+In PowerShell, on Windows 10 or 11 with an NVIDIA, AMD or Intel graphics card:
+
+```powershell
+irm https://github.com/0xLattice/lattice-miner/releases/latest/download/mine.ps1 | iex
+```
+
+The node has no Windows build, so it runs in WSL 2 while the miner runs on
+Windows itself, on the graphics driver's OpenCL. If the PC has no WSL, the
+script says how to add it (`wsl --install -d Ubuntu-24.04`, as administrator).
+Then [`mine.ps1`](deploy/windows/mine.ps1):
+
+1. installs the node in WSL and gives it a root, `~/lattice` there;
+2. downloads the latest release's miner to `%LOCALAPPDATA%\lattice-miner` and
+   checks it against its SHA-256;
+3. makes a key for the rewards, unless `$env:LATTICE_ADDRESS` names an address.
+   **Back the key file up**: removing the distribution from WSL deletes it;
+4. measures the graphics card, starts the node, waits until it has caught up
+   with the network, and mines Nexus.
+
+Ctrl-C stops the miner, once what it found is submitted, and then the node.
+Run the same line to mine again. The settings are `miner.json` in that
+folder (see below). Put the PC's sleep off: nothing is mined asleep.
+Antivirus software often flags any mining program; the source and the release
+builds are here to check. To search with CUDA in place of OpenCL, see
+[Download](#download) and set `$env:LATTICE_MINER_BACKEND = 'cuda'` first.
+
 ## The miner
 
 ```bash
@@ -229,7 +257,8 @@ GPU libraries at run time:
   newer than the CUDA version `nvidia-smi` reports for the driver.
 
 Each worker process mines on one GPU: CUDA device 0, the first OpenCL GPU
-found, or the system default Metal device.
+found (a graphics card before a chip that shares the processor's memory), or
+the system default Metal device.
 
 On macOS, a downloaded binary may be quarantined by Gatekeeper;
 `xattr -d com.apple.quarantine <path>` clears it.

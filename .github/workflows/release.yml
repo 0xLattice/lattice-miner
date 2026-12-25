@@ -85,6 +85,8 @@ jobs:
           printf '%s  %s\n' "${hash%% *}" "$bundle_name.tar.gz" > "$bundle_name.tar.gz.sha256"
           cat "$bundle_name.tar.gz.sha256"
           rm -rf "$bundle_name"
+          # The Windows setup script is an asset of its own, fetched by name.
+          if [[ "${{ matrix.platform }}" == windows-amd64 ]]; then cp ../deploy/windows/mine.ps1 .; fi
       - name: The packaged worker runs
         run: |
           set -euo pipefail

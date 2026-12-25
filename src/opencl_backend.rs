@@ -59,9 +59,12 @@ pub struct Searcher {
 
 impl Searcher {
     pub fn new() -> Result<Self, String> {
-        let device_id = *get_all_devices(device_type())
+        // A graphics card before a chip that shares the processor's memory: a
+        // laptop offers both, in the order its drivers were installed.
+        let device_id = get_all_devices(device_type())
             .map_err(|e| format!("get_all_devices: {e}"))?
-            .first()
+            .into_iter()
+            .min_by_key(|id| Device::new(*id).host_unified_memory().unwrap_or(false))
             .ok_or(if device_type() == CL_DEVICE_TYPE_GPU {
                 "no OpenCL GPU device found"
             } else {
