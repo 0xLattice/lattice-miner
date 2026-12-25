@@ -46,7 +46,7 @@ class Watchdog(unittest.TestCase):
     def run_it(self, code=0, **env):
         r = subprocess.run([sys.executable, HERE / "vast-watchdog.py"], capture_output=True, text=True, env={
             **os.environ, "VASTAI_BIN": str(self.cli), "STATE": str(self.state), "FLEET_RECIPIENTS": "Nexus=bafy",
-            "FLEET_DESIRED": "4", **env})
+            "FLEET_DESIRED": "4", "GITHUB_ACTIONS": "", **env})
         self.assertEqual(r.returncode, code, r.stdout + r.stderr)
         return r.stdout, {b["id"]: b for b in json.loads(self.state.read_text())["boxes"]}
 
