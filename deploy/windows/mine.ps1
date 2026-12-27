@@ -46,16 +46,24 @@ function Start-LatticeMining {
         $name = "$Asset-$version-windows-amd64"
         $download = "https://github.com/0xLattice/$Repository/releases/download/$version/$name.tar.gz"
         $archive = Join-Path $folder "$name.tar.gz"
-        Invoke-WebRequest $download -OutFile $archive -UseBasicParsing
-        Invoke-WebRequest "$download.sha256" -OutFile "$archive.sha256" -UseBasicParsing
+        try {
+            Invoke-WebRequest $download -OutFile $archive -UseBasicParsing
+            Invoke-WebRequest "$download.sha256" -OutFile "$archive.sha256" -UseBasicParsing
+        } catch {
+            if (-not $have) { throw }
+            Write-Host "Could not download it ($($_.Exception.Message)); using $have, which is here already."
+            return
+        }
         $expected = ((Get-Content "$archive.sha256" -Raw).Trim() -split '\s+')[0]
         # Not Get-FileHash: Windows PowerShell started from PowerShell 7 does
         # not find it.
         $sha256 = [Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($archive))
         if ([BitConverter]::ToString($sha256).Replace('-', '') -ne $expected) { throw "The download does not match its checksum: $archive" }
         New-Item -ItemType Directory -Force $To | Out-Null
+        # Until all of it is unpacked, no version is here.
+        Remove-Item $marker -ErrorAction SilentlyContinue
         & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $To --strip-components 2 "$name/bin"
-        if ($LASTEXITCODE -ne 0) { throw "Could not unpack $archive" }
+        if ($LASTEXITCODE -ne 0) { throw "Could not unpack $archive. If this script or the miner is running in another window, close it, then run this again." }
         [IO.File]::WriteAllText($marker, $version)
         Remove-Item $archive, "$archive.sha256"
     }
@@ -98,6 +106,14 @@ function Start-LatticeMining {
         Get-Height $url $login
     }
     $running = $null -ne (Get-NodeHeight)
+    if (-not $running) {
+        # The node would only stop with the system's error for this.
+        $at = $rpc.LastIndexOf(':')
+        $probe = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Parse($rpc.Substring(0, $at))), ([int]$rpc.Substring($at + 1))
+        try { $probe.Start() }
+        catch { throw "$rpc is in use by another program, and the node needs it. An earlier version of this script ran its node in WSL: if you used it, stop that with: wsl --shutdown (it stops everything in WSL). Otherwise close the other program, or set another `"rpc`" port in $nodeSettings. Then run this again." }
+        finally { $probe.Stop() }
+    }
     if (-not $NodeBin) {
         $NodeBin = Join-Path $root 'bin'
         # An old node stops following the network when its rules change. One
@@ -158,7 +174,7 @@ function Start-LatticeMining {
 
         # -- Start the node, unless it runs already ---------------------------
         if ($running) {
-            Write-Host 'The node is running already, and is left running at the end.'
+            Write-Host 'The node is running already, and is left running at the end. To stop or update it, close its window, then run this again.'
         } else {
             Write-Host "Starting the node (its log: $nodeLog)"
             # A console of its own, so that Ctrl-C here stops the miner first,

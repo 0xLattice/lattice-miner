@@ -6,7 +6,7 @@ once more, on what the first run left.
 
 It joins the real network, searching on the processor.
 """
-import json, os, pathlib, subprocess, sys, tempfile, time
+import json, os, pathlib, socket, subprocess, sys, tempfile, time
 
 RELEASED = "irm https://github.com/0xLattice/lattice-miner/releases/latest/download/mine.ps1 | iex"
 script = str(pathlib.Path(__file__).parent / "mine.ps1")
@@ -67,6 +67,15 @@ def run(name, command):
     assert "BACK UP ITS KEY" in said, "the rewards' key was not found"
     return said
 
+
+# Another program on the node's port, as the WSL node of the earlier version is.
+with socket.create_server(("127.0.0.1", 8080)):
+    refused = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", *commands[0]],
+                             capture_output=True, timeout=120, env={**os.environ, "LOCALAPPDATA": str(home)})
+said = (refused.stdout + refused.stderr).decode("utf-8", "replace")
+print(said, flush=True)
+# Windows PowerShell breaks an error's lines anywhere.
+assert refused.returncode and "127.0.0.1:8080isinuse" in "".join(said.split()), "the port's use was not explained"
 
 first, second = run("first", commands[0]), run("second", commands[1])
 assert "Made a key" in first and "Made a key" not in second
