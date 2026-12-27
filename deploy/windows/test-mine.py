@@ -1,18 +1,18 @@
-"""Runs mine.ps1 on a Windows machine with WSL, as a user would: in a console
-of its own, until it mines Nexus through the node it set up, then Ctrl-C; and
+"""Runs mine.ps1 on a Windows machine, as a user would: in a console of its own, until it mines Nexus through the node it set up, then Ctrl-C; and
 once more, on what the first run left.
 
-    python test-mine.py <folder with the two executables>
+    python test-mine.py <folder with the miner> [<folder with the node>]
     python test-mine.py     # the latest release, by the line the README gives
 
 It joins the real network, searching on the processor.
 """
-import os, pathlib, subprocess, sys, tempfile, time
+import json, os, pathlib, socket, subprocess, sys, tempfile, time
 
 RELEASED = "irm https://github.com/0xLattice/lattice-miner/releases/latest/download/mine.ps1 | iex"
 script = str(pathlib.Path(__file__).parent / "mine.ps1")
 # With a folder, its programs first, then the ones the script downloads.
-commands = ([["-File", script, "-Cpu", "-Bin", sys.argv[1]], ["-File", script, "-Cpu"]]
+node = ["-NodeBin", sys.argv[2]] if len(sys.argv) > 2 else []
+commands = ([["-File", script, "-Cpu", "-Bin", sys.argv[1], *node], ["-File", script, "-Cpu", *node]]
             if len(sys.argv) > 1 else [["-Command", RELEASED]] * 2)
 # A user name puts its spaces and accents in every path the script uses.
 home = pathlib.Path(tempfile.mkdtemp()) / "Ada Lóvelace"
@@ -68,7 +68,21 @@ def run(name, command):
     return said
 
 
+# Another program on the node's port, as the WSL node of the earlier version is.
+with socket.create_server(("127.0.0.1", 8080)):
+    refused = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", *commands[0]],
+                             capture_output=True, timeout=120, env={**os.environ, "LOCALAPPDATA": str(home)})
+said = (refused.stdout + refused.stderr).decode("utf-8", "replace")
+print(said, flush=True)
+# Windows PowerShell breaks an error's lines anywhere.
+assert refused.returncode and "127.0.0.1:8080isinuse" in "".join(said.split()), "the port's use was not explained"
+
 first, second = run("first", commands[0]), run("second", commands[1])
 assert "Made a key" in first and "Made a key" not in second
-assert "Installing" in first and "Installing" not in second
+assert bool(node) != ("Downloading the Lattice node" in first) and "Downloading the Lattice node" not in second
+folder = home / "lattice-miner"
+key = json.loads((folder / "node/reward-key.json").read_text())
+paid = json.loads((folder / "miner.json").read_text(encoding="utf-8"))["recipients"]["Nexus"]
+assert paid == key["address"], (paid, key["address"])
+assert all(f"recipients: Nexus={paid}" in said for said in (first, second))
 print("\nmine.ps1 set up, mined and stopped, twice")

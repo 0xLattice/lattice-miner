@@ -18,16 +18,14 @@ In PowerShell, on Windows 10 or 11 with an NVIDIA, AMD or Intel graphics card:
 irm https://github.com/0xLattice/lattice-miner/releases/latest/download/mine.ps1 | iex
 ```
 
-The node has no Windows build, so it runs in WSL 2 while the miner runs on
-Windows itself, on the graphics driver's OpenCL. If the PC has no WSL, the
-script says how to add it (`wsl --install -d Ubuntu-24.04`, as administrator).
-Then [`mine.ps1`](deploy/windows/mine.ps1):
+It needs nothing else installed. [`mine.ps1`](deploy/windows/mine.ps1):
 
-1. installs the node in WSL and gives it a root, `~/lattice` there;
-2. downloads the latest release's miner to `%LOCALAPPDATA%\lattice-miner` and
-   checks it against its SHA-256;
-3. makes a key for the rewards, unless `$env:LATTICE_ADDRESS` names an address.
-   **Back the key file up**: removing the distribution from WSL deletes it;
+1. downloads the latest releases of the
+   [node](https://github.com/0xLattice/lattice-node-rs) and the miner to
+   `%LOCALAPPDATA%\lattice-miner` and checks them against their SHA-256;
+2. makes the node its settings and data, in `node` there (about 200 MB so far);
+3. makes a key for the rewards, `node\reward-key.json`, unless
+   `$env:LATTICE_ADDRESS` names an address. **Back the key file up**;
 4. measures the graphics card, starts the node, waits until it has caught up
    with the network, and mines Nexus.
 
@@ -36,6 +34,8 @@ the script started it (closing the window instead leaves the node running in its
 own, minimized one).
 Run the same line to mine again. The settings are `miner.json` in that
 folder (see below). Put the PC's sleep off: nothing is mined asleep.
+The setup has been tested on Windows with a software OpenCL driver, not yet on a
+graphics card: please report how yours does.
 Antivirus software often flags any mining program; the source and the release
 builds are here to check. To search with CUDA in place of OpenCL, see
 [Download](#download) and set `$env:LATTICE_MINER_BACKEND = 'cuda'` first.
