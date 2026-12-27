@@ -70,8 +70,13 @@ function Start-LatticeMining {
     New-Item -ItemType Directory -Force $root | Out-Null
     $nodeSettings = Join-Path $root 'node.json'
     if (-not (Test-Path $nodeSettings)) {
-        # It reaches out to its peers; nothing here needs to be reached.
-        $made = [ordered]@{ directory = 'data'; identityKey = 'identity.key'; listen = '127.0.0.1:0'; webSocketPort = 0; rpc = '127.0.0.1:8080' }
+        # It reaches out to its peers; nothing here needs to be reached. Each
+        # download reserves 64 MiB, the most it could hold: 16 at a time catch
+        # up three times as fast as the default 4, and use far less than this.
+        $made = [ordered]@{
+            directory = 'data'; identityKey = 'identity.key'; rpc = '127.0.0.1:8080'
+            listen = '127.0.0.1:0'; webSocketPort = 0; maxAcquisitionBytes = 1GB
+        }
         [IO.File]::WriteAllText($nodeSettings, ($made | ConvertTo-Json))
     }
     $rpc = (Get-Content $nodeSettings -Raw | ConvertFrom-Json).rpc
