@@ -34,6 +34,8 @@ the script started it (closing the window instead leaves the node running in its
 own, minimized one).
 Run the same line to mine again. The settings are `miner.json` in that
 folder (see below). Put the PC's sleep off: nothing is mined asleep.
+The setup has been tested on Windows with a software OpenCL driver, not yet on a
+graphics card: please report how yours does.
 Antivirus software often flags any mining program; the source and the release
 builds are here to check. To search with CUDA in place of OpenCL, see
 [Download](#download) and set `$env:LATTICE_MINER_BACKEND = 'cuda'` first.
