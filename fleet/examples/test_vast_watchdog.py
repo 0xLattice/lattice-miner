@@ -20,7 +20,7 @@ a = sys.argv[1:]
 if a[:2] == ["show", "instances"]:
     print(json.dumps(s["boxes"]))
 elif a[:2] == ["search", "offers"]:
-    print(json.dumps([{{"id": n, "dph_total": 0.04, "total_flops": 12, "compute_cap": 610}} for n in range(100, 110)]))
+    print(json.dumps([{{"id": n, "dph_total": 0.04, "total_flops": 12, "compute_cap": 610}} for n in range(100, 100 + int(os.environ.get("OFFERS", "10")))]))
 elif a[:2] == ["create", "instance"]:
     s["next"] += 1
     s["boxes"].append({{"id": s["next"], "label": a[a.index("--label") + 1], "actual_status": "running", "env": a[a.index("--env") + 1]}})
@@ -71,6 +71,14 @@ class Watchdog(unittest.TestCase):
             "RECIPIENTS": "Nexus=bafy", "HOSTED_CHAINS": "", "SELL": "--max-chains 4", "SELLER_KEY": KEYS[0]})
         for secret in [*KEYS, "never shown"]:
             self.assertNotIn(secret, out)
+
+    def test_a_running_box_is_replaced_only_when_another_can_be_rented(self):
+        self.boxes(*[(i, "nexus-miner", "running") for i in range(1, 3)])
+        out, boxes = self.run_it(FLEET_REPLACE="1 2", FLEET_DESIRED="2", OFFERS="0")
+        self.assertEqual(sorted(boxes), [1, 2])
+        self.assertIn("no offer to rent in its place", out)
+        _, boxes = self.run_it(FLEET_REPLACE="1 2", FLEET_DESIRED="2", OFFERS="1")
+        self.assertEqual(sorted(boxes), [2, 1001])
 
     def test_a_dead_seller_s_key_goes_to_the_box_rented_in_its_place(self):
         self.boxes(*[(i, f"nexus-miner-s{i}", "exited" if i == 3 else "running") for i in range(1, 5)], (9, "someone-else", "exited"))
