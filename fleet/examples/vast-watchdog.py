@@ -193,6 +193,22 @@ def hash_rate(offer):
     return (offer.get("total_flops") or 0) * per_tflop
 
 
+def matching_offers(exclude=()):
+    """The offers a box may be rented from, or None when they cannot be read."""
+    out, ok = vast(["search", "offers", QUERY, "-o", "dph+", "--limit", "1000", "--raw"])
+    if not ok:
+        return None
+    try:
+        return [o for o in json.loads(out)
+                if o.get("id") is not None
+                and 0 < (o.get("dph_total") or 0) <= MAX_DPH
+                and hash_rate(o) / o["dph_total"] >= MIN_VALUE
+                and o["id"] not in exclude]
+    except json.JSONDecodeError:
+        print("  ! could not parse offers JSON")
+        return None
+
+
 def rent_replacement(exclude=(), seller=None):
     """Rent the matching offer with the most hashes per dollar, not in `exclude`. Returns the offer id on
     success, else None. `exclude` lets a multi-rent cycle skip offers it already took,
@@ -202,17 +218,8 @@ def rent_replacement(exclude=(), seller=None):
         # The entrypoint exits without it, leaving a billed box that never mines.
         print("  ! FLEET_RECIPIENTS is not set: not renting")
         return None
-    out, ok = vast(["search", "offers", QUERY, "-o", "dph+", "--limit", "1000", "--raw"])
-    if not ok:
-        return None
-    try:
-        offers = [o for o in json.loads(out)
-                  if o.get("id") is not None
-                  and 0 < (o.get("dph_total") or 0) <= MAX_DPH
-                  and hash_rate(o) / o["dph_total"] >= MIN_VALUE
-                  and o["id"] not in exclude]
-    except json.JSONDecodeError:
-        print("  ! could not parse offers JSON")
+    offers = matching_offers(exclude)
+    if offers is None:
         return None
     if not offers:
         print(f"  no offer matching query (price limit ${MAX_DPH}/hr, "
@@ -319,8 +326,16 @@ def main():
                 print(f"    | {line}")
 
     failed = False
+    # A box that still mines goes only when another can be rented in its place.
+    places = len(matching_offers() or []) if replaced else 0
     for i in dead + replaced:
         why = "replaced" if i in replaced else "dead"
+        if i in replaced:
+            if places <= 0:
+                print(f"  instance {i['id']} is not replaced: no offer to rent in its place")
+                kept.append(i)
+                continue
+            places -= 1
         if DRY_RUN:
             print(f"  dry run: would destroy {why} instance {i['id']} (status={status_of(i)})")
             continue
