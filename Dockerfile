@@ -16,7 +16,7 @@ COPY . .
 RUN cargo build --release --locked -p lattice-miner -p lattice-miner-gpu --features lattice-miner-gpu/cuda
 
 # ── The Lattice node (already built, static-swift-stdlib) ─────────────────────
-FROM ghcr.io/0xlattice/lattice-node:7.0.1@sha256:699cf660e56d474db82a89ad2849dc673df5c02e047759e088107478cd9393ff AS node
+FROM ghcr.io/0xlattice/lattice-node:7.2.1@sha256:f87e48dc431fa28d47408cef9b3d797790dcc2b25b3a55db877fcadfb90b6457 AS node
 
 # ── Hearth, which sells hosting beside the miner where SELL is set ────────────
 FROM node:22-bookworm-slim AS hearth
