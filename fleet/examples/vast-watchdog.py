@@ -239,7 +239,12 @@ def update(inst):
     # The answer holds the box's settings, its keys among them: never print it.
     # The CLI exits 0 also when nothing was updated.
     done = ok and f"Instance {inst['id']} updated successfully" in out
-    print("  -> updated" if done else "  ! not updated")
+    # Only written down so far (seen 2027-01-02): the box goes on as it was until
+    # its container is made again, which keeps its place on the GPU.
+    if done:
+        out, ok = vast(["recycle", "instance", str(inst["id"])])
+        done = ok and f"Recycling instance {inst['id']}" in out
+    print("  -> updated, starting again" if done else "  ! not updated")
     return done
 
 

@@ -32,8 +32,12 @@ elif a[:2] == ["update", "instance"]:
     if os.environ.get("REFUSE"):
         print("Failed to update instance " + a[2] + ": no")
     else:
-        next(b for b in s["boxes"] if str(b["id"]) == a[2])["env"] = a[a.index("--env") + 1]
+        next(b for b in s["boxes"] if str(b["id"]) == a[2])["new"] = a[a.index("--env") + 1]
         print("Instance " + a[2] + " updated successfully.\\n" + a[a.index("--env") + 1])
+elif a[:2] == ["recycle", "instance"]:
+    b = next(b for b in s["boxes"] if str(b["id"]) == a[2])
+    b["env"] = b["new"]
+    print("Recycling instance " + a[2] + ".")
 json.dump(s, open(state, "w"))
 """
 
