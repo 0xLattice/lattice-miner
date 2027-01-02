@@ -43,6 +43,10 @@ Config (env; all optional except the API key, set on the vastai CLI beforehand):
   FLEET_REPLACE        instance ids to destroy and rent again, as if dead: to move a
                        box to a new image, which a running box never pulls
                        (default none; ids without FLEET_LABEL are never touched)
+  FLEET_UPDATE         instance ids to start again where they are, with the image and settings
+                       of now: the box stays rented at its price, and nothing else is rented.
+                       What its container held is made again (default none; ids without
+                       FLEET_LABEL are never touched)
   FLEET_SELL           the image's SELL: flags of `hearth sell`, to sell hosting on the
                        Hearth market beside the miner           (default empty: sell nothing)
   FLEET_SELLER_KEYS    REQUIRED with FLEET_SELL: a private key (64 hex digits) for each
@@ -71,6 +75,7 @@ ONSTART = os.environ.get("FLEET_ONSTART", "/usr/local/bin/gpu-entrypoint")
 DISK = os.environ.get("FLEET_DISK", "32")
 RECIPIENTS = os.environ.get("FLEET_RECIPIENTS", "").strip()
 REPLACE = set(os.environ.get("FLEET_REPLACE", "").replace(",", " ").split())
+UPDATE = set(os.environ.get("FLEET_UPDATE", "").replace(",", " ").split())
 SELL = os.environ.get("FLEET_SELL", "").strip()
 SELLER_KEYS = os.environ.get("FLEET_SELLER_KEYS", "").split()
 TUNNELS = [line.split() for line in os.environ.get("FLEET_TUNNELS", "").splitlines() if line.strip()]
@@ -121,7 +126,7 @@ def vast(args, answer=None):
         r = subprocess.run([VAST, *args], input=answer, capture_output=True, text=True,
                            timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
-        print(f"  ! could not run vastai {' '.join(args[:2])}: {e}")
+        print(f"  ! could not run vastai {' '.join(args[:2])}: {type(e).__name__}")
         return "", False
     if r.returncode != 0:
         print(f"  ! vastai {' '.join(args[:2])} exit={r.returncode}: {r.stderr.strip()[:200]}")
@@ -209,6 +214,35 @@ def matching_offers(exclude=()):
         return None
 
 
+def box_env(seller=None):
+    """What a box is told at its start. `seller` is which of SELLER_KEYS it sells hosting with."""
+    env = {"RECIPIENTS": RECIPIENTS, "HOSTED_CHAINS": HOSTED_CHAINS}
+    if seller:
+        env |= {"SELL": SELL, "SELLER_KEY": SELLER_KEYS[seller - 1]}
+        if TUNNELS:
+            env["PUBLIC_URL"], env["TUNNEL_TOKEN"] = TUNNELS[seller - 1]
+    return env
+
+
+def update(inst):
+    """Start a box again where it is, with the image and settings of now. Returns whether it was."""
+    seller = seller_of(inst)
+    if not RECIPIENTS or (seller and not (SELL and seller <= len(SELLER_KEYS))):
+        print(f"  ! instance {inst['id']} not updated: its settings are not all given")
+        return False
+    print(f"  updating instance {inst['id']} where it is" + (f", seller {seller}" if seller else ""))
+    if DRY_RUN:
+        print("  -> dry run: not updated")
+        return True
+    out, ok = vast(["update", "instance", str(inst["id"]), "--image", IMAGE,
+                    "--env", json.dumps(box_env(seller)), "--onstart", ONSTART])
+    # The answer holds the box's settings, its keys among them: never print it.
+    # The CLI exits 0 also when nothing was updated.
+    done = ok and f"Instance {inst['id']} updated successfully" in out
+    print("  -> updated" if done else "  ! not updated")
+    return done
+
+
 def rent_replacement(exclude=(), seller=None):
     """Rent the matching offer with the most hashes per dollar, not in `exclude`. Returns the offer id on
     success, else None. `exclude` lets a multi-rent cycle skip offers it already took,
@@ -230,11 +264,7 @@ def rent_replacement(exclude=(), seller=None):
     if DRY_RUN:
         print("  -> dry run: not rented")
         return o["id"]
-    env = {"RECIPIENTS": RECIPIENTS, "HOSTED_CHAINS": HOSTED_CHAINS}
-    if seller:
-        env |= {"SELL": SELL, "SELLER_KEY": SELLER_KEYS[seller - 1]}
-        if TUNNELS:
-            env["PUBLIC_URL"], env["TUNNEL_TOKEN"] = TUNNELS[seller - 1]
+    env = box_env(seller)
     out, ok = vast([
         "create", "instance", str(o["id"]),
         "--image", IMAGE, "--disk", DISK,
@@ -294,6 +324,10 @@ def main():
     if unknown:
         print(f"FLEET_REPLACE names no instance labelled {LABEL}: {' '.join(sorted(unknown))}")
         return 1
+    unknown = UPDATE - {str(i["id"]) for i in inst}
+    if unknown or UPDATE & REPLACE:
+        print(f"FLEET_UPDATE names no instance labelled {LABEL}, or one to replace: {' '.join(sorted(unknown or UPDATE & REPLACE))}")
+        return 1
     replaced = [i for i in inst if str(i["id"]) in REPLACE]
     running = [i for i in inst if status_of(i) in RUNNING and i not in replaced]
     dead = [i for i in inst if i not in replaced and is_dead(i)]
@@ -325,7 +359,8 @@ def main():
             for line in boot[:6] + ["…"] + miner[-15:] + ["…"] + hearth[-25:] + ["…"] + last if boot or hearth else lines[-25:]:
                 print(f"    | {line}")
 
-    failed = False
+    # A list, so that each is tried whatever became of the one before.
+    failed = not all([update(i) for i in inst if str(i["id"]) in UPDATE])
     # A box that still mines goes only when another can be rented in its place.
     places = len(matching_offers() or []) if replaced else 0
     for i in dead + replaced:
@@ -373,7 +408,7 @@ def main():
     if DRY_RUN:
         return 0
     if failed:
-        # A box that would not go is still billing: fail the run so it shows.
+        # A box that would not go is still billing, and one not updated runs as before: fail the run so it shows.
         return 1
     if need == 0 or rented > 0:
         ping_heartbeat()

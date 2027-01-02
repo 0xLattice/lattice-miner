@@ -28,6 +28,12 @@ elif a[:2] == ["create", "instance"]:
 elif a[:2] == ["destroy", "instance"]:
     s["boxes"] = [b for b in s["boxes"] if str(b["id"]) != a[2]]
     print("destroying instance " + a[2])
+elif a[:2] == ["update", "instance"]:
+    if os.environ.get("REFUSE"):
+        print("Failed to update instance " + a[2] + ": no")
+    else:
+        next(b for b in s["boxes"] if str(b["id"]) == a[2])["env"] = a[a.index("--env") + 1]
+        print("Instance " + a[2] + " updated successfully.\\n" + a[a.index("--env") + 1])
 json.dump(s, open(state, "w"))
 """
 
@@ -79,6 +85,20 @@ class Watchdog(unittest.TestCase):
         self.assertIn("no offer to rent in its place", out)
         _, boxes = self.run_it(FLEET_REPLACE="1 2", FLEET_DESIRED="2", OFFERS="1")
         self.assertEqual(sorted(boxes), [2, 1001])
+
+    def test_a_box_is_updated_where_it_is(self):
+        self.boxes(*[(i, f"nexus-miner-s{i}", "running") for i in range(1, 5)])
+        new = {"FLEET_RECIPIENTS": "Nexus=bafy,Nexus/kindling=bafy", "FLEET_HOSTED_CHAINS": "Nexus/kindling", "FLEET_UPDATE": "3", "OFFERS": "0", **self.SELL}
+        out, boxes = self.run_it(FLEET_DRY_RUN="1", **new)
+        self.assertNotIn("env", boxes[3])
+        out, boxes = self.run_it(**new)
+        self.assertEqual(sorted(boxes), [1, 2, 3, 4])
+        self.assertEqual(json.loads(boxes[3]["env"]), {"RECIPIENTS": "Nexus=bafy,Nexus/kindling=bafy", "HOSTED_CHAINS": "Nexus/kindling", "SELL": "--max-chains 4", "SELLER_KEY": KEYS[2]})
+        self.assertNotIn("env", boxes[1])
+        self.assertNotIn(KEYS[2], out)
+        self.run_it(code=1, REFUSE="1", **new)
+        self.run_it(code=1, **{**new, "FLEET_UPDATE": "77"})
+        self.run_it(code=1, FLEET_REPLACE="3", **new)
 
     def test_a_dead_seller_s_key_goes_to_the_box_rented_in_its_place(self):
         self.boxes(*[(i, f"nexus-miner-s{i}", "exited" if i == 3 else "running") for i in range(1, 5)], (9, "someone-else", "exited"))
